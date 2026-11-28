@@ -26,6 +26,10 @@ The published sparse g2 results are 0/120 on C2 (batch 170), 92/120 on C3 (batch
 
 The original E0010b weights and E0013/E0015 per-episode traces were unavailable. Reconstruct epoch01 from the pinned Qwen3-1.7B revision 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e and the byte-identical C1 SFT file (1,709 examples, SHA-256 b73df4096cfe0552dfd8e1baf7af4a28bbf402fbcc6e30e50bbb9187ff72e76f). One epoch at warmup fraction 0.5 gives the original 27 warmup updates in the first 54 steps. The reproduction uses Python 3.11.15, torch 2.12.1+cu130 and transformers 5.13.0. The original used 3.12.4, 2.14.1 and 5.22.2. Within-study arm comparisons share the reproduction. A difference from historical g2 can also reflect initialization or runtime.
 
+### Reconstructed starting policy
+
+Job 8173405 completed in 6 min 51 s. On the 40 C1 validation games at seeds 17/23 it won **71/80 (88.75%)**, averaged **8.62 commands per win**, and had zero timeouts. The historical epoch01 won **80/80** on the same protocol. This 11.25-point initialization difference makes the historical g2 comparison descriptive. The cleanest tests of progress shaping are d2/d4 against d0 on C3, which share the same initialization and reward-to-go credit. [Historical E0010b seed-17 report](E0010/E0010b-s17.md)
+
 ## Slurm submission, November 28
 
 | Job | Work |
