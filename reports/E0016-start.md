@@ -61,3 +61,9 @@ The before/after sparse-update snapshots matched byte for byte in the same runti
 A two-process CPU smoke of d4 matched the single-process run on wins, both progress measures, decisions and active groups. Both optimization-pass losses agreed to within 1e−6. The initial full-suite run found two regressions in observation handling. Both passed after preserving the legacy text-only observation path and the public SFT record schema.
 
 Run `python scripts/E0016_results.py` to summarize finished arms. For the turn-cost comparison it counts gained and lost wins on the same game and sampling seed, then compares command counts on episodes both models win. This distinguishes faster solutions from changes in the mix of solved games.
+
+## First GPU coverage result
+
+On C2 the reconstructed starting policy won **0/320** across 40 training games × eight samples. Sparse return distinguished **0/40** groups. Score shaping distinguished **19/40 (47.5%)** and planner shaping **22/40 (55.0%)**. Score produced one nonzero event every 3.26 commands and planner shaping every 1.73. Mean terminal progress on losses was 0.276 for score and 0.304 for plan. All 320 episodes ended before timeout, averaging 8.325 commands. The last command was cook in 254 episodes, slice in 36, dice in 15, eat in 13 and chop in two. On C2, simply encouraging earlier termination would reward an existing failure pattern. The turn-cost arm therefore charges the full horizon on every loss.
+
+The final CPU regression run completed with **270 passed and two skipped**. Results for the remaining GPU pilot levels and trained arms go under the run directories listed above.
