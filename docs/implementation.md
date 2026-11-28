@@ -386,3 +386,7 @@ $\mathrm{logit}(\text{pred})$ 的逻辑回归（`diagnostics.logistic_fit`，牛
 | `tests/test_t0010.py` | `build_sft_data.py` 默认跳过多余的 `open`，数据和去掉它的通关路线一致；`--keep-redundant-open` 的输出（jsonl 和 stats）与改动前的脚本（从 git 取出）逐字节相同（假游戏和真实 cooking 游戏）；多个数据文件合并后样本数等于各文件之和、难度标签正确，`jevtw.sft --smoke` 分难度的损失 / 准确率加权后等于总数，单文件时日志没有分难度的键；`torchrun` 两进程与单进程的 SFT 指标一致 |
 | `tests/test_t0009.py` | LPT 分配；单进程时各 helper 是恒等；两个进程（gloo）的一次更新等于单进程（logit、verbal 共享 / 解耦）；`torchrun --nproc-per-node=2 --smoke` 与单进程的指标一致 |
 | `tests/test_policy_trainer.py` | 提示词的历史窗口；KV cache 采样的概率等于打分的概率；共享前缀打分与朴素参考实现的数值、梯度一致（推理的四种结束方式，一位数和两位数选项）；嵌入层和输出层处理的 token 数等于“一次前缀 + 各选项后缀”；动作分布等于对选项的 softmax，`p_options` 等于逐选项读出的 $p_j$；无推理模式；同一组共享初始状态且可复现；第一遍的损失等于公式值（两种归一化）；参数确实被更新；$\lambda=\alpha=\beta=0$ 且全组结果相同时不更新；KL 的检查 |
+
+## E0016 progress shaping
+
+The trainer computes the return z + λb + η[Φ(T) − Φ(0)] from hidden environment metadata. Decision prompts use only text, feedback and admissible actions. For episode credit, each decision inherits the centered episode return. For reward-to-go credit, the trainer centers suffix returns at each action index across the complete game group, with zero future returns for finished episodes. The optional turn charge κ/H applies at each action. Failures also pay for the unused horizon. The E0016 design gives the equations, arm matrix and selection rules. [English experiment design](E0016.md)

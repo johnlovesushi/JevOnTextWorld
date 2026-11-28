@@ -31,7 +31,7 @@ from .dist import Dist, balance
 from .losses import (calibration_loss, calibration_weights, conf_term_loss, decision_loss, policy_weights,
                      tis_weights)
 from .policy import LMPolicy
-from .rewards import brier_bonus, decoupled_conf_advantage, episode_return, group_advantages
+from .rewards import brier_bonus, decoupled_conf_advantage, group_advantages, reward_to_go_advantages, shaped_return, step_rewards
 from .rollout import Episode
 
 
@@ -53,9 +53,16 @@ def assign_returns(groups: Sequence[Sequence[Episode]], cfg: GRPOConfig) -> None
                 ep.bonus = brier_bonus(forecasts, ep.z)
             elif ep.decisions[0].p is not None:
                 ep.bonus = brier_bonus([d.p for d in ep.decisions], ep.z)   # logged only
-            ep.ret = episode_return(ep.z, ep.bonus if cfg.lam > 0 else 0.0, cfg.lam)
+            ep.ret = shaped_return(ep, cfg)
         for ep, a in zip(group, group_advantages([ep.ret for ep in group], cfg.adv_delta, cfg.adv_norm)):
             ep.advantage = a
+            for d in ep.decisions:
+                d.advantage = a
+        if cfg.credit == "reward_to_go":
+            advantages = reward_to_go_advantages([step_rewards(ep, cfg) for ep in group], cfg.adv_norm, cfg.adv_delta)
+            for ep, row in zip(group, advantages):
+                for d, a in zip(ep.decisions, row):
+                    d.advantage = a
 
 
 class Trainer:
@@ -93,10 +100,10 @@ class Trainer:
         return factor
 
     def _conf_advantage(self, ep: Episode, d) -> float:
-        return d.conf_adv if self.cfg.conf_advantage == "decoupled" else ep.advantage
+        return d.conf_adv if self.cfg.conf_advantage == "decoupled" else d.advantage
 
     def _active(self, ep: Episode) -> bool:
-        if ep.advantage != 0 or self.cfg.alpha > 0 or self.cfg.beta > 0:
+        if any(d.advantage != 0 for d in ep.decisions) or self.cfg.alpha > 0 or self.cfg.beta > 0:
             return True
         return self.verbal and self.cfg.conf_coef > 0 and any(self._conf_advantage(ep, d) != 0 for d in ep.decisions)
 
@@ -224,7 +231,7 @@ class Trainer:
                             tis = tis_weights(old, behavior, cfg.tis_cap)
                             tis_sum += float(tis.sum())
                             tis_capped += int((torch.exp(old - behavior) > cfg.tis_cap).sum())
-                        loss, stats = decision_loss(logps, old, ep.advantage, w_pol[g][i][t], cfg.clip_eps,
+                        loss, stats = decision_loss(logps, old, d.advantage, w_pol[g][i][t], cfg.clip_eps,
                                                     ref_logps=ref, beta=cfg.beta,
                                                     p=p, z=float(ep.z),
                                                     cal_weight=w_cal[g][i][t], alpha=cfg.alpha, tis_weights=tis,
@@ -278,6 +285,7 @@ class Trainer:
                       "conf_brier": sum((d.conf - ep.z) ** 2 for ep in eps for d in ep.decisions) / len(ds)}
             if cfg.conf_advantage == "decoupled":
                 verbal["mean_abs_conf_adv"] = sum(abs(d.conf_adv) for d in ds) / len(ds)
+        active_groups = sum(any(d.advantage != 0 for ep in group for d in ep.decisions) for group in groups)
         platt = {}
         if platt_start:                   # a, b the batch was trained from (after the data-dependent start of b)
             platt = {"platt_a": platt_start[0], "platt_b": platt_start[1]}
@@ -287,7 +295,8 @@ class Trainer:
             "mean_bonus": (sum(ep.bonus for ep in eps) / len(eps)) if eps[0].bonus is not None else None,
             "mean_length": sum(ep.length for ep in eps) / len(eps),
             "mixed_groups": sum(len({ep.z for ep in group}) > 1 for group in groups),
-            "active_groups": sum(any(ep.advantage != 0 for ep in group) for group in groups),
+            "active_groups": active_groups,
+            "active_group_fraction": active_groups / len(groups),
             "mean_forecast": (sum(forecasts) / len(forecasts)) if forecasts else None,
             "mean_forecast_logit": (sum(logits) / len(logits)) if logits else None,
             "cal_loss": rollout_cal, "cal_loss_kind": cfg.cal_loss, **platt, **verbal,

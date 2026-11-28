@@ -31,6 +31,8 @@ def group_advantages(returns: Sequence[float], delta: float = 1e-8, norm: str = 
     A group whose returns are all equal gets zero advantages."""
     if len(returns) < 2:
         raise ValueError("need at least two rollouts per group")
+    if norm in {"mean", "std"} and all(r == returns[0] for r in returns):
+        return [0.] * len(returns)
     mean = sum(returns) / len(returns)
     if norm == "mean":
         return [r - mean for r in returns]
@@ -57,3 +59,75 @@ def decoupled_conf_advantage(conf_logps: Sequence[float], conf_bin: int, z: int)
     values = bin_values(len(conf_logps))
     baseline = sum(math.exp(lp) * score(v, z) for lp, v in zip(conf_logps, values))
     return score(values[conf_bin], z) - baseline
+
+
+def progress_potential(obs, initial_plan_len: int) -> tuple[float, float]:
+    """Normalized score and remaining-command progress at a state."""
+    if initial_plan_len <= 0 or obs.max_score <= 0:
+        raise ValueError("progress needs positive initial plan length and max score")
+    return obs.score / obs.max_score, max(-1., min(1., 1. - obs.plan_len / initial_plan_len))
+
+
+def step_rewards(ep, cfg) -> list[float]:
+    """Potential differences, optional horizon-normalized time cost, and terminal outcome."""
+    rewards = [-cfg.turn_cost / cfg.max_actions] * ep.length
+    if cfg.dense_coef and cfg.dense_reward != "none":
+        index = ("score", "plan").index(cfg.dense_reward)
+        if len(ep.progress) != ep.length + 1:
+            raise ValueError("missing progress states")
+        for t, (before, after) in enumerate(zip(ep.progress, ep.progress[1:])):
+            rewards[t] += cfg.dense_coef * (after[index] - before[index])
+    rewards[-1] += episode_return(ep.z, ep.bonus or 0., cfg.lam)
+    if not ep.won:
+        rewards[-1] -= cfg.turn_cost * (1 - ep.length / cfg.max_actions)
+    return rewards
+
+
+def shaped_return(ep, cfg) -> float:
+    base = episode_return(ep.z, ep.bonus or 0., cfg.lam)
+    if cfg.dense_coef and cfg.dense_reward != "none":
+        index = ("score", "plan").index(cfg.dense_reward)
+        base += cfg.dense_coef * (ep.progress[-1][index] - ep.progress[0][index])
+    return base - cfg.turn_cost * (ep.length / cfg.max_actions if ep.won else 1.)
+
+
+def reward_to_go_advantages(rewards, norm="mean", delta=1e-8):
+    """Center future returns across the original group, padding completed trajectories with zero."""
+    future = []
+    for row in rewards:
+        tail = []
+        total = 0.
+        for reward in reversed(row):
+            total += reward
+            tail.append(total)
+        future.append(tail[::-1])
+    advantages = [[] for row in rewards]
+    for t in range(max(map(len, future))):
+        column = [row[t] if t < len(row) else 0. for row in future]
+        centered = group_advantages(column, delta, norm)
+        for i, row in enumerate(future):
+            if t < len(row):
+                advantages[i].append(centered[i])
+    return advantages
+
+
+def progress_metrics(episodes):
+    """Reward event spacing uses pooled action counts. An empty denominator is reported as null."""
+    actions = sum(ep.length for ep in episodes)
+    wins = [ep for ep in episodes if ep.won]
+    out = {"timeout_rate": sum(not ep.finished for ep in episodes) / len(episodes),
+           "mean_winning_turns": sum(ep.length for ep in wins) / len(wins) if wins else None,
+           "steps_per_reward_sparse": actions / len(wins) if wins else None}
+    if not all(ep.progress for ep in episodes):
+        return out
+    for i, name in enumerate(("score", "plan")):
+        events = 0
+        for ep in episodes:
+            if ep.won and ep.progress[-1] != (1., 1.):
+                raise ValueError(f"{ep.game}: winning episode has incomplete progress")
+            for t, (before, after) in enumerate(zip(ep.progress, ep.progress[1:])):
+                events += (after[i] != before[i] or (ep.won and t == ep.length - 1))
+        out[f"steps_per_reward_{name}"] = actions / events if events else None
+        for suffix, subset in [("", episodes), ("_win", wins), ("_loss", [ep for ep in episodes if not ep.won])]:
+            out[f"progress_{name}{suffix}"] = sum(ep.progress[-1][i] for ep in subset) / len(subset) if subset else None
+    return out

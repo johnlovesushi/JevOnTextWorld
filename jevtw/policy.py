@@ -58,6 +58,8 @@ class Decision:
     conf_ref_logp: float | None = field(default=None, repr=False)
     conf_adv: float | None = field(default=None, repr=False)          # A^c_t with conf_advantage = "decoupled"
 
+    advantage: float = 0.0
+
     @property
     def n_terms(self) -> int:
         return len(self.reasoning_ids) + 1

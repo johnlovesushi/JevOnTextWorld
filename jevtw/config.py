@@ -124,8 +124,20 @@ class GRPOConfig:
     conf_coef: float = 1.0                # kappa
     # Advantages within a game: "std" = (R - mean) / (sd + delta) (eq. 7), "mean" = R - mean.
     adv_norm: str = "std"
+    dense_reward: str = "none"
+    dense_coef: float = 0.0
+    credit: str = "episode"
+    turn_cost: float = 0.0  # total charge over a full horizon, prepaid on failure
 
     def __post_init__(self):
+        if self.dense_reward not in {"none", "score", "plan"}:
+            raise ValueError("unknown dense_reward")
+        if not 0 <= self.dense_coef < float("inf"):
+            raise ValueError("dense_coef must be finite and non-negative")
+        if self.credit not in {"episode", "reward_to_go"}:
+            raise ValueError("unknown credit assignment")
+        if not 0 <= self.turn_cost < 1:
+            raise ValueError("turn_cost must be in [0, 1)")
         if not 0.0 <= self.lam < 1.0:
             raise ValueError(f"lam must satisfy 0 <= lam < 1 (eq. 6), got {self.lam}")
         if self.alpha < 0 or self.beta < 0:

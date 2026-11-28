@@ -41,7 +41,6 @@ import json
 import math
 import random
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 import torch
@@ -55,11 +54,15 @@ from .train import evaluate, keychest_games, load, run_metadata, textworld_games
 
 # ---------------------------------------------------------------- data
 
+def _public_obs(obs: Observation) -> dict:
+    return {key: getattr(obs, key) for key in ("text", "commands", "done", "won", "feedback")}
+
+
 def state_row(game: str, t: int, objective: str, history, obs: Observation, command: str) -> dict:
     """One expert state as plain JSON: everything `build_prompt` can use, and the index of a* among the options."""
     return {"game": game, "t": t, "objective": objective,
-            "history": [{"command": c, "obs": asdict(o)} for c, o in history],
-            "obs": asdict(obs), "a_star": obs.commands.index(command), "command": command}
+            "history": [{"command": c, "obs": _public_obs(o)} for c, o in history],
+            "obs": _public_obs(obs), "a_star": obs.commands.index(command), "command": command}
 
 
 def row_state(row: dict):

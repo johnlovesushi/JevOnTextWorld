@@ -57,6 +57,8 @@ def summarize(records: list[dict], metrics: dict) -> dict:
            "mean_length": sum(r["length"] for r in records) / n, "games": len({r["game"] for r in records}),
            "action_types": dict(types.most_common())}
     out.update({k: metrics[k] for k in FORECAST_KEYS + CALIB_KEYS if metrics.get(k) is not None})
+    out.update({k: v for k, v in metrics.items() if k in {"mean_winning_turns", "timeout_rate"}
+                or k.startswith(("progress_", "steps_per_reward_"))})
     return out
 
 

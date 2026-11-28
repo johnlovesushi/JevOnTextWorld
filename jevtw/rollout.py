@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 import torch
 
 from .envs import Observation
+from .rewards import progress_metrics, progress_potential
 from .policy import Decision, LMPolicy
 
 TIMING_KEYS = ("prompt_s", "gen_s", "score_s", "env_s")
@@ -30,6 +31,8 @@ class Episode:
     bonus: float | None = field(default=None)        # b_i
     advantage: float | None = field(default=None)    # A_i
 
+    progress: list[tuple[float, float]] = field(default_factory=list)  # reset and post-action states
+
     @property
     def z(self) -> int:
         return int(self.won)
@@ -42,6 +45,8 @@ class Episode:
 def run_episode(policy: LMPolicy, env, game: str, env_seed: int, sample_seed: int, max_actions: int) -> Episode:
     """Play one episode until the game ends or max_actions (H) commands were issued; z = 1 only for a win."""
     obs = env.reset(env_seed)
+    initial_plan_len = obs.plan_len
+    progress = [progress_potential(obs, initial_plan_len)] if initial_plan_len else []
     generator = torch.Generator().manual_seed(sample_seed)
     history: list[tuple[str, Observation]] = []
     decisions = []
@@ -49,11 +54,13 @@ def run_episode(policy: LMPolicy, env, game: str, env_seed: int, sample_seed: in
         decision = policy.act(env.objective, history, obs, generator)
         decisions.append(decision)
         obs = env.step(decision.command)
+        if progress:
+            progress.append(progress_potential(obs, initial_plan_len))
         history.append((decision.command, obs))
     if not decisions:
         raise RuntimeError(f"{game}: the episode ended before the first decision")
     return Episode(game=game, env_seed=env_seed, sample_seed=sample_seed, decisions=decisions, won=obs.won,
-                   finished=obs.done)
+                   finished=obs.done, progress=progress)
 
 
 def collect_group(policy: LMPolicy, make_env: Callable[[], object], game: str, env_seed: int,
@@ -77,6 +84,8 @@ class _Run:
     env: object
     generator: torch.Generator
     obs: object = None
+    initial_plan_len: int = 0
+    progress: list = field(default_factory=list)
     history: list = field(default_factory=list)
     decisions: list = field(default_factory=list)
 
@@ -118,6 +127,9 @@ def collect_batch(policy: LMPolicy, jobs: Sequence[tuple[str, Callable[[], objec
                 run = _Run(index, game, env_seed, sample_seed, make_env(), generator)
                 active.append(run)
                 run.obs = run.env.reset(env_seed)
+                run.initial_plan_len = run.obs.plan_len
+                if run.initial_plan_len:
+                    run.progress.append(progress_potential(run.obs, run.initial_plan_len))
                 if run.obs.done:
                     raise RuntimeError(f"{game}: the episode ended before the first decision")
             timer["env_s"] += clock() - start
@@ -140,10 +152,13 @@ def collect_batch(policy: LMPolicy, jobs: Sequence[tuple[str, Callable[[], objec
             for run in active:
                 command = run.decisions[-1].command
                 run.obs = run.env.step(command)
+                if run.initial_plan_len:
+                    run.progress.append(progress_potential(run.obs, run.initial_plan_len))
                 run.history.append((command, run.obs))
                 if run.obs.done or len(run.decisions) >= max_actions:
                     episodes[run.index] = Episode(game=run.game, env_seed=run.env_seed, sample_seed=run.sample_seed,
-                                                  decisions=run.decisions, won=run.obs.won, finished=run.obs.done)
+                                                  decisions=run.decisions, won=run.obs.won, finished=run.obs.done,
+                                                  progress=run.progress)
                     close(run)
                 else:
                     running.append(run)
@@ -181,7 +196,7 @@ def rollout_metrics(episodes: Sequence[Episode], stats: dict, wall_s: float, eos
     decisions = [d for ep in episodes for d in ep.decisions]
     ends = [e for e in (reasoning_end(d, eos_id) for d in decisions) if e is not None]
     n = len(decisions)
-    out = {"decisions": n, "sec_per_decision": wall_s / n,
+    out = {**progress_metrics(episodes), "decisions": n, "sec_per_decision": wall_s / n,
            **{k: round(stats.get(k, 0.0), 3) for k in ("gen_s", "score_s", "env_s", "prompt_s")},
            "mean_reasoning_tokens": sum(len(d.reasoning_ids) for d in decisions) / n,
            "mean_options": sum(len(d.option_ids) for d in decisions) / n}

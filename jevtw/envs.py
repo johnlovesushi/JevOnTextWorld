@@ -22,6 +22,9 @@ class Observation:
     # What the game answered to the last command, without the room description, the inventory and the notes
     # ("" for the initial observation). PolicyConfig.history_mode = "feedback" shows this for past steps.
     feedback: str = ""
+    score: int = field(default=0, compare=False, repr=False)
+    max_score: int = field(default=1, compare=False, repr=False)
+    plan_len: int = field(default=0, compare=False, repr=False)
 
 
 @dataclass
@@ -76,6 +79,8 @@ class KeyChestEnv:
         inventory = "the key" if s["has_key"] else "nothing"
         commands = [] if s["done"] else self._commands()
         return Observation(text=f"{text}\nYou are carrying: {inventory}.", commands=commands, done=s["done"],
+                           score=int(s["key_in"] in s["open"]) + int(s["has_key"]) + int(s["won"]),
+                           max_score=3, plan_len=3 - int(s["key_in"] in s["open"]) - int(s["has_key"]) - int(s["won"]),
                            won=s["won"], feedback="" if initial else text)
 
 
@@ -96,14 +101,16 @@ class TextWorldEnv:
     strip_score_text      remove "Your score has just gone up by one point." so that z is the only success signal
     Once the recipe has been read it is kept as notes in later observations (it is needed until the end)."""
 
-    def __init__(self, game_path: str | Path, filter_info_commands: bool = True, strip_score_text: bool = True):
+    def __init__(self, game_path: str | Path, filter_info_commands: bool = True, strip_score_text: bool = True,
+                 track_progress: bool = True):
         import textworld  # optional dependency
 
         self.path = str(game_path)
         self.filter_info_commands = filter_info_commands
         self.strip_score_text = strip_score_text
+        self.track_progress = track_progress
         infos = textworld.EnvInfos(description=True, inventory=True, admissible_commands=True, objective=True,
-                                   won=True, lost=True)
+                                   won=True, lost=True, max_score=track_progress, policy_commands=track_progress)
         self._env = textworld.start(self.path, request_infos=infos)
         self.objective = ""
         self._notes = ""
@@ -112,11 +119,15 @@ class TextWorldEnv:
         gs = self._env.reset()
         self.objective = gs["objective"]
         self._notes = ""
-        return self._observe(gs, done=False, initial=True)
+        self._score = 0
+        self._plan_len = 0
+        return self._with_progress(gs, self._observe(gs, done=False, initial=True))
 
     def step(self, command: str) -> Observation:
-        gs, _, done = self._env.step(command)
-        return self._observe(gs, done=done or gs["won"] or gs["lost"])
+        gs, score, done = self._env.step(command)
+        if not gs["lost"]:
+            self._score = score
+        return self._with_progress(gs, self._observe(gs, done=done or gs["won"] or gs["lost"]))
 
     def close(self):
         self._env.close()
@@ -125,6 +136,16 @@ class TextWorldEnv:
         if not self.filter_info_commands:
             return True
         return not (cmd in _INFO_ONLY or (cmd.startswith("examine ") and cmd != "examine cookbook"))
+
+    def _with_progress(self, gs, obs):
+        if not self.track_progress:
+            return obs
+        if not gs["lost"]:
+            self._plan_len = len(gs["policy_commands"] or ())
+            if not gs["won"] and self._plan_len == 0:
+                raise RuntimeError(f"{self.path}: empty planner output in a live state")
+        obs.score, obs.max_score, obs.plan_len = self._score, gs["max_score"], self._plan_len
+        return obs
 
     def _observe(self, gs, done: bool, initial: bool = False) -> Observation:
         text = _clean_feedback(gs.feedback)

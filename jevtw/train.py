@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import platform
 import random
 import subprocess
@@ -189,6 +190,8 @@ def main(argv=None):
                     help="resume: --model is the checkpoint after batch N-1 of an interrupted run with the same "
                          "--seed; the game draws of batches 1..N-1 are replayed, the warmup counts them, and the "
                          "evaluation of batch 0 is skipped. The optimizer state is not restored")
+    ap.add_argument("--guard-updates", action="store_true", help="stop on nonfinite updates or three batches with KL above 0.5")
+    ap.add_argument("--progress-stop", action="store_true", help="apply the E0016 batch-60 no-win progress rule")
     ap.add_argument("--no-save", action="store_true", help="do not write checkpoints")
     ap.add_argument("--smoke", action="store_true", help="tiny random model on KeyChest, CPU")
     ap.add_argument("--save-forecasts", action="store_true",
@@ -273,6 +276,10 @@ def _run(args, dist: dist_mod.Dist):
         draw_jobs(rng, train_games, g)
     trainer.batches_done = args.start_batch - 1
 
+    progress_history = []
+    observed_win = False
+    high_kl_batches = 0
+
     def run_eval(batch):
         if val_games:
             start = time.time()
@@ -307,11 +314,29 @@ def _run(args, dist: dist_mod.Dist):
                  "reasoning_tokens": sum(len(d.reasoning_ids) for ep in episodes for d in ep.decisions),
                  "gpu_peak_gb": None if peak is None else round(peak, 2),
                  **rollout_metrics(episodes, stats, rollout_time, policy.eos_id), **metrics})
-            if batch % args.eval_every == 0 or batch == args.batches:
+            if args.guard_updates:
+                for update in metrics["passes"]:
+                    if any(isinstance(v, (int, float)) and not math.isfinite(v) for v in update.values()):
+                        raise FloatingPointError(f"nonfinite update at batch {batch}")
+                high_kl_batches = high_kl_batches + 1 if max(p["kl"] for p in metrics["passes"]) > 0.5 else 0
+                if high_kl_batches >= 3:
+                    raise RuntimeError(f"KL exceeded 0.5 for three batches through {batch}")
+            stalled = False
+            if args.progress_stop:
+                index = ("score", "plan").index(g.dense_reward)
+                progress_history.append(sum(ep.progress[-1][index] for ep in episodes) / len(episodes))
+                observed_win |= any(ep.won for ep in episodes)
+                if batch == 60 and not observed_win and len(progress_history) == 60:
+                    gain = (sum(progress_history[-10:]) - sum(progress_history[:10])) / 10
+                    stalled = gain < 0.05
+            if batch % args.eval_every == 0 or batch == args.batches or stalled:
                 run_eval(batch)
                 if not args.no_save and dist.main:
                     save_checkpoint(out / "checkpoints" / f"batch{batch:04d}", model, tokenizer, policy)
                 dist.barrier()
+            if stalled:
+                log({"batch": batch, "split": "stop", "reason": "no wins and insufficient progress", "gain": gain})
+                break
     finally:
         if wandb_run is not None:
             wandb_run.finish()
