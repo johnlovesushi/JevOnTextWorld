@@ -314,28 +314,30 @@ def _run(args, dist: dist_mod.Dist):
                  "reasoning_tokens": sum(len(d.reasoning_ids) for ep in episodes for d in ep.decisions),
                  "gpu_peak_gb": None if peak is None else round(peak, 2),
                  **rollout_metrics(episodes, stats, rollout_time, policy.eos_id), **metrics})
+            stop = None
             if args.guard_updates:
                 for update in metrics["passes"]:
                     if any(isinstance(v, (int, float)) and not math.isfinite(v) for v in update.values()):
                         raise FloatingPointError(f"nonfinite update at batch {batch}")
                 high_kl_batches = high_kl_batches + 1 if max(p["kl"] for p in metrics["passes"]) > 0.5 else 0
                 if high_kl_batches >= 3:
-                    raise RuntimeError(f"KL exceeded 0.5 for three batches through {batch}")
-            stalled = False
+                    stop = {"reason": "reference KL above 0.5 for three consecutive batches",
+                            "max_pass_kl": max(p["kl"] for p in metrics["passes"])}
             if args.progress_stop:
                 index = ("score", "plan").index(g.dense_reward)
                 progress_history.append(sum(ep.progress[-1][index] for ep in episodes) / len(episodes))
                 observed_win |= any(ep.won for ep in episodes)
                 if batch == 60 and not observed_win and len(progress_history) == 60:
                     gain = (sum(progress_history[-10:]) - sum(progress_history[:10])) / 10
-                    stalled = gain < 0.05
-            if batch % args.eval_every == 0 or batch == args.batches or stalled:
+                    if gain < 0.05 and stop is None:
+                        stop = {"reason": "no wins and insufficient progress", "gain": gain}
+            if batch % args.eval_every == 0 or batch == args.batches or stop is not None:
                 run_eval(batch)
                 if not args.no_save and dist.main:
                     save_checkpoint(out / "checkpoints" / f"batch{batch:04d}", model, tokenizer, policy)
                 dist.barrier()
-            if stalled:
-                log({"batch": batch, "split": "stop", "reason": "no wins and insufficient progress", "gain": gain})
+            if stop is not None:
+                log({"batch": batch, "split": "stop", **stop})
                 break
     finally:
         if wandb_run is not None:

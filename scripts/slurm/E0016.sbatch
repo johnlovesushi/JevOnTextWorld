@@ -11,34 +11,46 @@ set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source .venv/bin/activate
 export OMP_NUM_THREADS=4 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1
-python -c 'import torch; assert torch.cuda.device_count() == 1 and torch.cuda.is_available()'
+ngpu=${SLURM_GPUS_ON_NODE:?Slurm GPU allocation required}
+python -c 'import sys, torch; assert torch.cuda.is_available() and torch.cuda.device_count() == int(sys.argv[1])' "$ngpu"
+launch=(python)
+if (( ngpu > 1 )); then
+    launch=(python -m torch.distributed.run --standalone --nproc-per-node="$ngpu")
+fi
 base=data/models/Qwen3-1.7B
 sft=runs/E0016-C1-SFT-reproduction
 case "$1" in
 sft)
     # Epoch one of the original five-epoch schedule used 27 warmup steps out of 54.
-    python -m jevtw.sft --config configs/experiments/E0010b.json --model "$base" \
+    "${launch[@]}" -m jevtw.sft --config configs/experiments/E0010b.json --model "$base" \
         --train-data data/sft/T0010/after/C1_train.jsonl --val-games data/games_C1/valid \
         --epochs 1 --warmup-frac 0.5 --eval-seeds 17 23 --seed 17 --out "$sft"
     ;;
 pilot)
+    [[ "$ngpu" == 1 ]] || { echo "coverage pilot uses one GPU" >&2; exit 2; }
     python scripts/E0016_coverage.py "$sft/checkpoints/epoch01"
     ;;
-train)
+train|train-only|test)
+    stage=$1
     shift
+    root=${E0016_RUN_ROOT:-runs}
+    mkdir -p "$root"
     for arm in "$@"; do
         level=${arm##*-}
-        run="runs/E0016$arm"
+        run="$root/E0016$arm"
         cfg="configs/experiments/E0016$arm.json"
         init="$sft/checkpoints/epoch01"
         flags=(--guard-updates)
         if [[ "$level" != C3 ]]; then flags+=(--progress-stop); fi
-        [[ ! -e "$run" ]] || { echo "$run exists" >&2; exit 1; }
-        python -m jevtw.train --model "$init" --config "$cfg" --out "$run" --seed 17 \
-            --train-games "data/games_$level/train" --val-games "data/games_$level/valid" \
-            --batches 180 --eval-every 10 --eval-seeds 17 23 --save-forecasts "${flags[@]}"
+        if [[ "$stage" != test ]]; then
+            mkdir "$run"  # atomically claim a new output directory
+            "${launch[@]}" -m jevtw.train --model "$init" --config "$cfg" --out "$run" --seed 17 \
+                --train-games "data/games_$level/train" --val-games "data/games_$level/valid" \
+                --batches 180 --eval-every 10 --eval-seeds 17 23 --save-forecasts "${flags[@]}"
+        fi
+        if [[ "$stage" == train-only ]]; then continue; fi
         selected=$(python scripts/E0016_select.py "$run")
-        python scripts/final_eval.py --model "$selected" --config "$cfg" --games "data/games_$level/test" \
+        "${launch[@]}" scripts/final_eval.py --model "$selected" --config "$cfg" --games "data/games_$level/test" \
             --seeds 101 102 103 --out "$run/final_test"
     done
     ;;

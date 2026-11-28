@@ -116,3 +116,24 @@ def test_model_selection_uses_e0015_ties_and_stop(tmp_path):
     with log.open("a") as report:
         report.write(json.dumps({"split": "stop", "batch": 60}) + "\n")
     assert select(tmp_path).name == "batch0060"
+
+
+@pytest.mark.parametrize("kl", [0.6, float("nan")], ids=["sustained-kl", "nonfinite"])
+def test_guard_outcome_and_checkpoint(tmp_path, monkeypatch, kl):
+    import json
+    from jevtw import train
+    from scripts.E0016_select import select
+
+    monkeypatch.setattr(train.Trainer, "step", lambda self, groups: {"passes": [{"kl": kl}]})
+    output = tmp_path / "guard"
+    args = ["--smoke", "--guard-updates", "--batches", "3", "--out", str(output)]
+    if math.isnan(kl):
+        with pytest.raises(FloatingPointError):
+            train.main(args)
+        assert not (output / "checkpoints").exists()
+        return
+    train.main(args)
+    rows = [json.loads(line) for line in (output / "metrics.jsonl").read_text().splitlines()]
+    assert [(row["batch"], row["split"]) for row in rows[-3:]] == [(3, "train"), (3, "val"), (3, "stop")]
+    assert rows[-1]["max_pass_kl"] == kl
+    assert select(output).name == "batch0003"
