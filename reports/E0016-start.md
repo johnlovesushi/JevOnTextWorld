@@ -16,6 +16,18 @@ The CPU probe used the first eight lexically sorted **training** games per level
 
 The planner gives the most frequent signal on these successful walkthroughs. Sorting places two-ingredient games first on C2 and two-ingredient, six-room games first on C4. This sample contains no model decisions and cannot estimate policy success, all-loss group coverage or training speedup.
 
+## Can the reward distinguish failures?
+
+A second CPU probe sampled eight training games per difficulty without replacement (seed 17), then played eight episodes per game by sampling uniformly from the policy-visible legal commands. It used the training horizons. All **192 episodes lost**. Sparse return was identical within every group. Both dense returns distinguished trajectories in **24 of 24 groups**, including on the single-room C2 games. Under plan shaping a navigation step can incur a negative reward. Reward frequency counts both signs.
+
+| Difficulty | Games with unequal returns, sparse / score / plan | Steps per score reward | Steps per planner reward | Timeout rate |
+|---|---|---:|---:|---:|
+| C2 | 0 / 8 / 8, out of 8 | 14.81 | 3.22 | 28.1% |
+| C3 | 0 / 8 / 8, out of 8 | 41.86 | 1.62 | 81.3% |
+| C4 | 0 / 8 / 8, out of 8 | 34.23 | 1.46 | 26.6% |
+
+Run `python scripts/E0016_random_probe.py` to reproduce. The high C3 timeout fraction and the sharp difference in event spacing support testing planner credit for navigation. This probe establishes signal availability for a uniform policy. The separate GPU coverage stage measures it for the reconstructed C1-SFT policy.
+
 ## Reward for efficient wins
 
 The additional C3 arm uses d4 with a turn charge of 0.1/H and charges unsuccessful trajectories the balance of their horizon. On C3 train game cook_r1_t1_g6_0000.z8, the recorded ten-command solution earned 1.4667. Repeating the admissible cookbook examination five times and completing the same recipe earned 1.4500. Both won with identical final progress. At the same failure progress, immediate failure and timeout have equal total cost. Compare this arm with d4 on win rate and winning turns. The four original dense arms retain zero turn cost.

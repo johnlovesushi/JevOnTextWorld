@@ -131,3 +131,10 @@ def progress_metrics(episodes):
         for suffix, subset in [("", episodes), ("_win", wins), ("_loss", [ep for ep in episodes if not ep.won])]:
             out[f"progress_{name}{suffix}"] = sum(ep.progress[-1][i] for ep in subset) / len(subset) if subset else None
     return out
+
+
+def unequal_returns(group):
+    """Coverage indicators for the E0016 sparse, score and planner returns on one game."""
+    return {"sparse": len({ep.won for ep in group}) > 1,
+            **{name: len({ep.won + 0.5 * ep.progress[-1][i] for ep in group}) > 1
+               for i, name in enumerate(("score", "plan"))}}
