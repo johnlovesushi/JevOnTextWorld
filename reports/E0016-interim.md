@@ -4,6 +4,8 @@
 
 ## 1. What actually ran
 
+**Final scheduler status, November 28, 2026 at 16:58 ET.** All ten E0016 submissions had reached a terminal state. Slurm recorded four completed jobs (SFT, coverage, d1 and d2), three failed jobs (d0, d3 and d4, each stopped by the KL guard), and three dependent jobs cancelled with zero elapsed time. The E0016 queue was empty. Only d1 and d2 produced held-out test directories.
+
 We submitted ten Slurm jobs requesting one L40S GPU each. Seven jobs started. One rebuilt the C1 supervised starting model, one measured how often the starting model received a useful reward signal, and five trained C3 policies. The other three jobs were cancelled before receiving a GPU. The held-out evaluations ran inside the two successful training jobs.
 
 | C3 arm | Slurm job | Training reward | Credit assignment | Batches run | Outcome |
