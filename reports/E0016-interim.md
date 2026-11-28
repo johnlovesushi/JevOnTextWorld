@@ -53,9 +53,36 @@ A win reaches progress 1 and earns **1.5**. A timeout at progress 0.4 earns **0.
 
 ## 4. Why credit assignment can change the result
 
-**Whole-episode credit** gives every action in an attempt the same advantage: its total return minus the eight-attempt mean. **Reward-to-go** sums rewards from the current action through the end, then subtracts the mean future return at that same turn across all eight attempts. An already-finished attempt contributes zero future return. The trainer updates only actions that were actually taken.
+Consider eight attempts at the same game. Attempt $i$ takes $T_i$ actions. Its action at turn $t$ earns reward $r_{i,t}$, with turns numbered from zero.
 
-For a concrete example, suppose all eight attempts lose. One collects recipe rewards totaling 0.20 on its first two commands, then wanders for the rest of the game. The other seven earn zero. With whole-episode credit, the group mean is 0.025. **Every** command in the first attempt gets advantage $0.20-0.025=0.175$, including its last wandering command. With reward-to-go, its first command still gets 0.175. After it has collected both rewards, all eight attempts have zero reward left, so its subsequent wandering commands get **zero** advantage. They would receive negative credit if other attempts still had positive reward ahead. This is the reason to test stepwise credit; its empirical benefit depends on the reward and policy.
+**Whole-episode credit (d1 and d3).** Sum the rewards over each attempt to obtain its total return $R_i$. Every action taken in attempt $i$ receives the same advantage:
+
+$$
+R_i=\sum_{u=0}^{T_i-1}r_{i,u}, \qquad
+A^{\mathrm{episode}}_{i,t}=R_i-\frac{1}{8}\sum_{j=1}^{8}R_j,
+\qquad 0\le t<T_i.
+$$
+
+**Reward-to-go credit (d0, d2 and d4).** At turn $t$, count the reward for the current action and all later actions. Call this remaining return $G_{i,t}$. Once attempt $i$ has ended, its remaining return is zero:
+
+$$
+G_{i,t}=
+\begin{cases}
+\displaystyle\sum_{u=t}^{T_i-1}r_{i,u}, & t<T_i,\\
+0, & t\ge T_i.
+\end{cases}
+$$
+
+The advantage compares the eight remaining returns at the **same turn**:
+
+$$
+A^{\mathrm{RTG}}_{i,t}=G_{i,t}-\frac{1}{8}\sum_{j=1}^{8}G_{j,t},
+\qquad 0\le t<T_i.
+$$
+
+The denominator stays eight throughout the game. Finished attempts contribute zero to the group mean. Only actions actually taken receive a policy update. At turn zero, the two methods agree because $G_{i,0}=R_i$.
+
+**Worked example.** Suppose all eight attempts lose. One earns a recipe reward of 0.20 on turn 2, then wanders. Every other reward is zero. With whole-episode credit, the group mean is $0.20/8=0.025$, so every action in that attempt receives $0.20-0.025=0.175$. With reward-to-go, its actions on turns 0, 1 and 2 also receive 0.175 because the reward is still ahead or occurs on the current action. From turn 3 onward, all eight remaining returns are zero, so each subsequent wandering action receives zero advantage.
 
 ## 5. Did dense reward supply information when the policy lost?
 
