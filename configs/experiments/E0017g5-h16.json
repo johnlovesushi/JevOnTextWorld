@@ -8,7 +8,8 @@
   "prompt_format": "plain",
   "confidence_mode": "verbal",
   "confidence_bins": 101,
-  "verbal_prompt": "\nConfidence (0-100) that you will complete the objective:"
+  "verbal_prompt": "\nConfidence (0-100) that you will complete the objective:",
+  "gradient_checkpointing": true
  },
  "grpo": {
   "games_per_batch": 4,

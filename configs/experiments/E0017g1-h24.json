@@ -7,7 +7,8 @@
   "forecast_format": "after_eos",
   "platt": false,
   "prompt_format": "plain",
-  "confidence_mode": "logit"
+  "confidence_mode": "logit",
+  "gradient_checkpointing": true
  },
  "grpo": {
   "games_per_batch": 4,

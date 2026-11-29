@@ -5,7 +5,8 @@
   "history_mode": "full",
   "forecast": true,
   "forecast_format": "after_eos",
-  "prompt_format": "plain"
+  "prompt_format": "plain",
+  "gradient_checkpointing": true
  },
  "grpo": {
   "max_actions": 102,
