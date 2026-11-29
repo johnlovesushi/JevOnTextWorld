@@ -200,7 +200,7 @@ def test_sft_checkpoint_feeds_rl_and_final_eval(tmp_path, capsys):
     assert set(summary["action_types"]) <= {"open", "take", "smash", "wait"}
     assert {"forecast_brier", "forecast_brier_const"} <= set(summary) and "commit" in summary["meta"]
     for rec in records:
-        assert set(rec) == {"game", "env_seed", "sample_seed", "z", "length", "steps"}
+        assert set(rec) == {"game", "env_seed", "sample_seed", "z", "length", "steps", "finished", "rooms"}
         assert all(set(step) == {"t", "command", "s", "p", "s_options"} for step in rec["steps"])
     with pytest.raises(SystemExit):
         final_eval.main(["--smoke", "--model", str(checkpoint), "--out", str(out)])

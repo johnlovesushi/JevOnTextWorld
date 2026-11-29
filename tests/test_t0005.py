@@ -463,7 +463,7 @@ def test_checkpoint_then_forecast_dump(tmp_path, platt, capsys):
     assert len(records) == row["episodes"] == 4 * 2               # 4 validation games x 2 evaluation seeds
     a, b = (json.loads((checkpoint / PLATT_FILE).read_text())[k] for k in "ab") if platt else (1.0, 0.0)
     for rec in records:
-        assert set(rec) == {"game", "env_seed", "sample_seed", "z", "length", "steps"}
+        assert set(rec) == {"game", "env_seed", "sample_seed", "z", "length", "steps", "finished", "rooms"}
         assert rec["length"] == len(rec["steps"]) and rec["z"] in (0, 1) and rec["sample_seed"] in (0, 1)
         for t, step in enumerate(rec["steps"]):
             assert step["t"] == t and step["s"] in step["s_options"] and isinstance(step["command"], str)

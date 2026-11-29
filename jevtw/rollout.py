@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 import torch
 
 from .envs import Observation
+from .failures import room_of
 from .policy import Decision, LMPolicy
 
 TIMING_KEYS = ("prompt_s", "gen_s", "score_s", "env_s")
@@ -29,6 +30,8 @@ class Episode:
     ret: float | None = field(default=None)          # R_i, set by the trainer
     bonus: float | None = field(default=None)        # b_i
     advantage: float | None = field(default=None)    # A_i
+    # Room of the initial observation and after every command (failures.room_of; None entries without a room title).
+    rooms: list | None = field(default=None, compare=False)
 
     @property
     def z(self) -> int:
@@ -45,15 +48,17 @@ def run_episode(policy: LMPolicy, env, game: str, env_seed: int, sample_seed: in
     generator = torch.Generator().manual_seed(sample_seed)
     history: list[tuple[str, Observation]] = []
     decisions = []
+    rooms = [room_of(obs.text)]
     while not obs.done and len(decisions) < max_actions:
         decision = policy.act(env.objective, history, obs, generator)
         decisions.append(decision)
         obs = env.step(decision.command)
         history.append((decision.command, obs))
+        rooms.append(room_of(obs.text))
     if not decisions:
         raise RuntimeError(f"{game}: the episode ended before the first decision")
     return Episode(game=game, env_seed=env_seed, sample_seed=sample_seed, decisions=decisions, won=obs.won,
-                   finished=obs.done)
+                   finished=obs.done, rooms=rooms)
 
 
 def collect_group(policy: LMPolicy, make_env: Callable[[], object], game: str, env_seed: int,
@@ -79,6 +84,7 @@ class _Run:
     obs: object = None
     history: list = field(default_factory=list)
     decisions: list = field(default_factory=list)
+    rooms: list = field(default_factory=list)
 
 
 def collect_batch(policy: LMPolicy, jobs: Sequence[tuple[str, Callable[[], object], int, int]], max_actions: int,
@@ -118,6 +124,7 @@ def collect_batch(policy: LMPolicy, jobs: Sequence[tuple[str, Callable[[], objec
                 run = _Run(index, game, env_seed, sample_seed, make_env(), generator)
                 active.append(run)
                 run.obs = run.env.reset(env_seed)
+                run.rooms.append(room_of(run.obs.text))
                 if run.obs.done:
                     raise RuntimeError(f"{game}: the episode ended before the first decision")
             timer["env_s"] += clock() - start
@@ -141,9 +148,11 @@ def collect_batch(policy: LMPolicy, jobs: Sequence[tuple[str, Callable[[], objec
                 command = run.decisions[-1].command
                 run.obs = run.env.step(command)
                 run.history.append((command, run.obs))
+                run.rooms.append(room_of(run.obs.text))
                 if run.obs.done or len(run.decisions) >= max_actions:
                     episodes[run.index] = Episode(game=run.game, env_seed=run.env_seed, sample_seed=run.sample_seed,
-                                                  decisions=run.decisions, won=run.obs.won, finished=run.obs.done)
+                                                  decisions=run.decisions, won=run.obs.won, finished=run.obs.done,
+                                                  rooms=run.rooms)
                     close(run)
                 else:
                     running.append(run)

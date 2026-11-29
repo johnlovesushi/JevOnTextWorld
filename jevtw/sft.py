@@ -49,6 +49,7 @@ import torch
 from . import dist as dist_mod
 from .config import Config
 from .envs import KeyChestEnv, Observation
+from .failures import load_walkthroughs
 from .policy import Decision, LMPolicy
 from .train import evaluate, keychest_games, load, run_metadata, textworld_games
 
@@ -246,6 +247,7 @@ def _run(ap, args, dist: dist_mod.Dist):
         val_games = textworld_games(args.val_games) if args.val_games else []
     if args.val_limit is not None:
         val_games = val_games[:args.val_limit]
+    walkthroughs = {} if args.smoke else load_walkthroughs(args.val_games)
     if not rows:
         ap.error("no training states")
 
@@ -309,7 +311,8 @@ def _run(ap, args, dist: dist_mod.Dist):
         log(record)
         if val_games:
             start = time.time()
-            result = evaluate(policy, val_games, args.eval_seeds, g.max_actions, g.parallel_episodes, dist=dist)
+            result = evaluate(policy, val_games, args.eval_seeds, g.max_actions, g.parallel_episodes, dist=dist,
+                              walkthroughs=walkthroughs)
             log({"batch": epoch, "epoch": epoch, "split": "val", "eval_s": round(time.time() - start, 2), **result})
         if not args.no_save and dist.main:
             save_checkpoint(out / "checkpoints" / f"epoch{epoch:02d}", model, tokenizer)

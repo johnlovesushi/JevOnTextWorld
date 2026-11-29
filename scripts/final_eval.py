@@ -57,6 +57,9 @@ def summarize(records: list[dict], metrics: dict) -> dict:
            "mean_length": sum(r["length"] for r in records) / n, "games": len({r["game"] for r in records}),
            "action_types": dict(types.most_common())}
     out.update({k: metrics[k] for k in FORECAST_KEYS + CALIB_KEYS if metrics.get(k) is not None})
+    for k in ("mean_prompt_tokens", "max_prompt_tokens", "failure_modes"):      # T0012
+        if metrics.get(k) is not None:
+            out[k] = metrics[k]
     return out
 
 
@@ -66,6 +69,7 @@ def main(argv=None) -> int:
     from jevtw import dist as dist_mod
     from jevtw.config import Config
     from jevtw.policy import PLATT_FILE, LMPolicy
+    from jevtw.failures import load_walkthroughs
     from jevtw.train import evaluate, keychest_games, load, run_metadata, textworld_games
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -106,7 +110,8 @@ def main(argv=None) -> int:
         torch.manual_seed(args.seed)
         start = time.time()
         metrics = evaluate(policy, games, args.seeds, cfg.grpo.max_actions, cfg.grpo.parallel_episodes,
-                           forecasts_path=out / "episodes.jsonl", dist=dist)
+                           forecasts_path=out / "episodes.jsonl", dist=dist,
+                           walkthroughs={} if args.smoke else load_walkthroughs(args.games))
         if dist.main:
             write_summary(out, args, cfg, metrics, start, run_metadata)
     finally:

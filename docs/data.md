@@ -119,6 +119,18 @@ python scripts/make_games.py --out data/games_L1 --train 200 --valid 40 --test 4
 - 跨难度评测（OOD）用别的难度的 **valid**，不用 test：`final_eval.py --games data/games_C2/valid --seeds 17 23`，
   H 用那个难度自己的值（C2 38，C4 102）。
 
+### train 的 SFT / GRPO 划分（T0012，E0017 用）
+
+`python scripts/split_games.py data/games_C4` 把 C4 的 200 局 train 按（食材数, 房间数）分层，每层排序后用同一个
+`random.Random(0)`（各层按排序顺序依次使用）打乱，对半切；奇数层多出的 1 局交替分给 GRPO 和 SFT（第一个奇数层给
+GRPO）。输出 `data/games_C4/train_sft/`、`train_grpo/`（指向 `../train/` 的相对符号链接，`.z8` / `.json` / `.ni` 都链接）
+和清单 `configs/splits/C4_{sft,grpo}.txt`（提交在 git 里，每行一个文件名）。已有的目录或清单内容不同时脚本拒绝改动。
+
+| 层 | r2g6 | r2g9 | r3g6 | r3g9 | 合计 |
+|---|---|---|---|---|---|
+| SFT | 22 | 21 | 34 | 23 | 100 |
+| GRPO | 23 | 20 | 35 | 22 | 100 |
+
 ## 4. SFT 数据
 
 `scripts/build_sft_data.py` 沿 train 每局的通关路线，每一步生成一条 (状态, 正确命令) 记录。T0010 起默认跳过多余的
@@ -165,8 +177,9 @@ sha256 见 `docs/fingerprints/sft_sha256.txt`。SFT 每个 epoch 在 valid 上�
 | E0013r | E0010b-s17（参照） | 无 | — | — | C3 test | C2、C4 valid |
 | E0014（草稿） | 同 E0012 A | C2、C3、C4 各自的 train，G = 16，120 batch | 17 | 各自 valid | — | 另外两个难度的 valid |
 | E0015（配置已写） | — | g0–g6 × C2 / C3 / C4 | — | — | — | — |
+| E0017（预留） | 以 issue 为准 | SFT：`games_C4/train_sft`（100 局）；GRPO：`games_C4/train_grpo`（100 局） | 以 issue 为准 | C4 valid | 以 issue 为准 | — |
 
-（E0014、E0015 还没有报告，以 issue 为准。）
+（E0014、E0015、E0017 还没有报告，以 issue 为准。）
 
 ## 6. 拿到数据后自检
 

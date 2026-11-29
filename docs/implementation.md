@@ -158,6 +158,27 @@ $\text{lr}\cdot\min(1,b/\texttt{warmup\_batches})$，同一个 batch 的各遍�
 实际用的值记录在 `lr` 里。需要它是因为 Adam 第一步的更新量约等于 $\text{lr}\cdot\mathrm{sign}(g)$，与梯度大小无关。
 `warmup_batches=0` 时不碰优化器的学习率。
 
+**续跑和 checkpoint 保留（T0012）。** 每次保存 checkpoint 时，最新的那一份另外存 `trainer_state.pt`
+（`train.save_trainer_state`）：`Trainer.state_dict()`（AdamW 两个参数组的状态、`batches_done`、开 Platt 时 $a,b$ 的精确值）、
+抽游戏的 `random.Random` 状态，以及**每个 rank** 的 torch / CUDA RNG 状态（`dist.gather` 收到 rank 0 写出）。
+上一份 checkpoint 里的 `trainer_state.pt` 随即删除，只有最新的一份有。`--resume DIR` 从它一次恢复模型、Platt、优化器、
+计数器和随机数，从 batch NNNN+1 继续，不做 batch 0 的评测；单进程时和不中断的运行逐位相同。`--resume` 必须给
+`--ref-model`（KL 的参考模型不能默认取 `DIR`），进程数必须和写出时相同。拿不到优化器状态时（旧 checkpoint）用
+`--start-batch N --rewarm K`：第 $b$ 个 batch 的学习率再乘 $\min(1,(b-N+1)/K)$（和 warmup 的因子相乘；不作用于 Platt 组），
+避免空的 AdamW 第一步按 $	ext{lr}\cdot\mathrm{sign}(g)$ 更新（E0015 g1-C4toC4-cont batch 131 的 KL 尖峰）。
+`--keep-checkpoints best_last` 每次保存后只留"至今验证胜率最高"（batch 0 不算，并列取较早的）和"最新"两份，只删本次
+`--out/checkpoints/` 里的目录；续跑时"至今最高"包括原运行的验证结果（`train.origin_val` 读原目录的 `metrics.jsonl`，
+沿 `config.json` 里的 `--resume` / `--start-batch` 一路往前找）。
+
+**动态采样（`grpo.dynamic_sampling`，T0012，默认关）。** DAPO 的做法：每个 batch 分"波"采样，每波照常抽
+`games_per_batch` 个游戏、每个 $G$ 局（`train.sample_dynamic`）；算出 $R_i$ 和 $A_i$ 后，只保留组内动作优势不全为 0 的组
+（与 `active_groups` 的判定相同），按抽到的先后凑够 `games_per_batch` 个就停，最多 `ds_max_waves` 波。更新只用保留的组
+（被丢的组不进 GRPO、KL、$L_	ext{cal}$，也不参与 Platt 的数据初始化）；一个都没有时不更新，但 `batches_done`、warmup、
+rewarm 照常前进（`Trainer.skip`）。训练行多出 `ds_waves`、`ds_games`、`ds_dropped_all_win` / `ds_dropped_all_lose`、
+`ds_surplus`（最后一波凑够以后多出来的组）、`ds_kept`、`ds_skipped` 和所有采样局的胜率 `win_rate_all`；`win_rate` 等其余
+统计只算保留的组，`rollout_s` 是所有波的总耗时。只用于 `confidence_mode="logit"`（verbal 的解耦置信度优势在全赢 / 全输
+组里也不为 0）。抽游戏的顺序依赖结果，不能用 `--start-batch` 重放，只能 `--resume`。
+
 **更新幅度 `kl_old`（T0003）。** 每一遍记录 $\frac1{N}\sum_u(r_u-\log r_u-1)$，$r_u=\pi_\theta(u)/\pi_{\theta_\text{old}}(u)$，
 在本 batch 所有参与更新的似然项上取平均。样本（近似）来自 $\pi_{\theta_\text{old}}$，所以它估计的是
 $\mathrm{KL}(\pi_{\theta_\text{old}}\Vert\pi_\theta)$；第一遍严格为 0。最后一遍的平均值超过 0.1 时 `scripts/summarize_run.py` 会报警。
@@ -384,5 +405,6 @@ $\mathrm{logit}(\text{pred})$ 的逻辑回归（`diagnostics.logistic_fit`，牛
 | `tests/test_t0007.py` | `build_sft_data.py` 在真实 cooking 游戏上的输出与通关路线一致，原始材料能重建两种 `history_mode` 的提示词；SFT 损失等于用 `decision_forward` 的分数手算的交叉熵，也等于 `score()` 的动作项；一步的梯度等于平均损失的梯度，预热的学习率；KeyChest 专家数据上损失下降、准确率上升（第一步不可观测，只能学到多数类）；端到端：`jevtw.sft --smoke` 的 checkpoint 能被 `jevtw.train --model <目录>`（$\beta>0$，第一遍 KL 为 0）和 `final_eval.py` 加载，`summarize_run.py` 能读 SFT 运行并报告未完成 / 非有限损失；Wilson 区间等于手算值；`aggregate_final.py` 的均值、标准差、合并计数 |
 | `tests/test_t0008.py` | 置信度候选答案和提示词；`verbal_forward` 的 $\pi^c$、$s$、$\ell_j$ 及梯度等于朴素参考（每个答案一条完整序列）；分块输出层（$M=101$）与不分块结果和梯度相同、每次调用的行数不超过块大小；采样记录的 $\pi^c$ 等于 `score_with_confidence`；logit 模式不多抽随机数；解耦优势手算值；均值优势；`assign_returns`；共享与解耦两种估计在小 softmax 模型上的期望梯度一致（蒙特卡洛）；命题 2；两种优势下的一步更新；`conf_term_loss` 的梯度和裁剪；解耦模式下动作优势全为 0 时仍训练置信度；`prediction_metrics` 手算值；`logistic_fit`；`verbal_metrics` 和 forecasts 记录；E0012 三组配置的 `--smoke` |
 | `tests/test_t0010.py` | `build_sft_data.py` 默认跳过多余的 `open`，数据和去掉它的通关路线一致；`--keep-redundant-open` 的输出（jsonl 和 stats）与改动前的脚本（从 git 取出）逐字节相同（假游戏和真实 cooking 游戏）；多个数据文件合并后样本数等于各文件之和、难度标签正确，`jevtw.sft --smoke` 分难度的损失 / 准确率加权后等于总数，单文件时日志没有分难度的键；`torchrun` 两进程与单进程的 SFT 指标一致 |
+| `tests/test_t0012.py` | 不加新选项时 `--smoke` 两种配置的 `metrics.jsonl`、参数和 Platt 与改动前的快照（`tests/snapshots/t0012_train.json`）逐位相同；`split_games.py` 的分层计数、不相交、可复现、拒绝改动已有清单，提交的 C4 清单；失败类型的判定、房间计数和分组表，真实 C4 游戏上通关路线到过的房间数等于 `.json` 图上的计数；评测行的提示长度；`best_last` 的并列、batch 0、续跑时合并原运行；`--resume` 连续 4 个 batch 与 2 + 2 逐位相同（Platt + KL，以及动态采样）；`--resume` 的各种报错；`--rewarm` 的学习率；动态采样的保留顺序、上限、空 batch、报错，以及 `Trainer.step` 只看到保留的组 |
 | `tests/test_t0009.py` | LPT 分配；单进程时各 helper 是恒等；两个进程（gloo）的一次更新等于单进程（logit、verbal 共享 / 解耦）；`torchrun --nproc-per-node=2 --smoke` 与单进程的指标一致 |
 | `tests/test_policy_trainer.py` | 提示词的历史窗口；KV cache 采样的概率等于打分的概率；共享前缀打分与朴素参考实现的数值、梯度一致（推理的四种结束方式，一位数和两位数选项）；嵌入层和输出层处理的 token 数等于“一次前缀 + 各选项后缀”；动作分布等于对选项的 softmax，`p_options` 等于逐选项读出的 $p_j$；无推理模式；同一组共享初始状态且可复现；第一遍的损失等于公式值（两种归一化）；参数确实被更新；$\lambda=\alpha=\beta=0$ 且全组结果相同时不更新；KL 的检查 |

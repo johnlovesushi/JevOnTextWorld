@@ -28,6 +28,9 @@ TRAIN_KEYS = ("win_rate", "mean_return", "mean_bonus", "mixed_groups", "active_g
               "reasoning_end_eos", "reasoning_end_cap", "reasoning_end_cap_in_think", "mean_options",
               "behavior_old_mean_abs_diff", "lr", "mean_conf", "mean_conf_hat", "conf_entropy", "conf_brier",
               "mean_abs_conf_adv")
+# dynamic sampling (T0012): only listed when the run logged them
+DS_KEYS = ("ds_waves", "ds_games", "ds_dropped_all_win", "ds_dropped_all_lose", "ds_kept", "ds_skipped",
+           "win_rate_all")
 SAMPLING_KEYS = ("sec_per_decision", "gen_s", "score_s", "env_s", "prompt_s", "mean_reasoning_tokens",
                  "reasoning_end_answer", "reasoning_end_eos", "reasoning_end_cap", "reasoning_end_cap_in_think",
                  "mean_options")
@@ -65,6 +68,7 @@ def mean(values):
 
 def window_stats(rows: list[dict]) -> dict:
     out = {k: mean([r.get(k) for r in rows]) for k in TRAIN_KEYS}
+    out.update({k: mean([r.get(k) for r in rows]) for k in DS_KEYS if any(k in r for r in rows)})
     for k in PASS_KEYS:
         out[f"first_pass_{k}"] = mean([r["passes"][0].get(k) for r in rows if r.get("passes")])
         out[f"last_pass_{k}"] = mean([r["passes"][-1].get(k) for r in rows if r.get("passes")])
@@ -167,6 +171,9 @@ def summarize(run_dir: Path, run_id: str, title: str) -> dict:
         "gpu_peak_gb": max(peaks) if peaks else None,
         "max_sampling_vs_old_logp_diff": max(diffs) if diffs else None,
         "anomalies": anomalies,
+        "prompt_tokens": [{"batch": r["batch"], "mean": r.get("mean_prompt_tokens"), "max": r.get("max_prompt_tokens")}
+                          for r in val if r.get("max_prompt_tokens") is not None],
+        "failure_modes": {r["batch"]: r["failure_modes"] for r in val if r.get("failure_modes")},
     }
 
 
@@ -231,6 +238,32 @@ def markdown(s: dict, log_tail: str | None, notes: str | None) -> str:
                   "cap | mean options |", "|---|---|---|---|---|---|---|---|---|---|---|"]
         lines += ["| " + " | ".join([str(v["batch"])] + [fmt(v.get(k)) for k in SAMPLING_KEYS]) + " |"
                   for v in s["val"]]
+    if s.get("prompt_tokens"):
+        lines += ["", "Prompt length during validation (tokens per decision, all decisions of the evaluation):", "",
+                  "| batch | mean | max |", "|---|---|---|"]
+        lines += [f"| {r['batch']} | {fmt(r['mean'])} | {fmt(r['max'])} |" for r in s["prompt_tokens"]]
+    failures = s.get("failure_modes") or {}
+    if failures:
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        from jevtw.failures import markdown_table
+
+        wins = {v["batch"]: v["win_rate"] for v in s["val"]}
+        later = [b for b in failures if b > 0]
+        best = min(later, key=lambda b: (-wins.get(b, 0), b)) if later else None
+        last_b = max(failures)
+        lines += ["", "## Failure types per (recipe, rooms)", "",
+                  "Loss types are shares of the lost episodes (超时 = H actions without the game ending; 用错厨具 = "
+                  "the last command cooks an ingredient with another appliance than the walkthrough; 重复烹饪 = the "
+                  "last command repeats an earlier cook command; 切错 = the last command is slice / dice / chop). "
+                  "Rooms from the room titles of the observations; 重复进入占 go = go commands that entered a "
+                  "room visited before / all go commands (`jevtw/failures.py`)."]
+        for label, b in (("best validation", best), ("last", last_b)):
+            if b is None or (label == "last" and b == best):
+                continue
+            lines += ["", f"Batch {b} ({label}{', also the last' if label == 'best validation' and b == last_b else ''}):",
+                      "", *markdown_table(failures[b])]
     first, last = s["train_first"], s["train_last"]
     if s.get("sft"):
         setup = s.get("sft_setup") or {}
@@ -252,7 +285,7 @@ def markdown(s: dict, log_tail: str | None, notes: str | None) -> str:
                   f"| metric | first {first['batches']} | last {last['batches']} |", "|---|---|---|"]
         for k in first:
             if k != "batches":
-                lines.append(f"| {k} | {fmt(first[k])} | {fmt(last[k])} |")
+                lines.append(f"| {k} | {fmt(first[k])} | {fmt(last.get(k))} |")
         lines += ["", f"- peak GPU memory: {fmt(s['gpu_peak_gb'])} GiB",
                   f"- max sampling vs training log-prob diff: {fmt(s['max_sampling_vs_old_logp_diff'])}",
                   f"- cal_loss is the {s.get('cal_loss_kind') or 'brier'} loss of the rollout forecasts (logged also "
