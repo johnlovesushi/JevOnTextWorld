@@ -38,7 +38,7 @@ Let $T_i$ be the number of commands in attempt $i$, $z_i$ its win indicator, and
 | Signal | Definition | What a change means |
 |---|---|---|
 | Recipe score | Current score divided by maximum score | Earning one point in a five-point recipe adds 0.10 to the reward. |
-| Planner | $\operatorname{clip}(1-L_t/L_0,-1,1)$, where $L_t$ is the remaining planner command count | With an initial ten-command plan, shortening it by one adds 0.05 within the unclipped range. |
+| Planner | $1-L_t/L_0$ clipped to $[-1,1]$, where $L_t$ is the remaining planner command count and $L_0$ is its initial value | With an initial ten-command plan, shortening it by one adds 0.05 within the unclipped range. |
 
 Both potentials start at zero and reach one on a win. An irreversible loss freezes the preceding potential. A timeout keeps the last live value. The policy sees observations and admissible commands. The environment supplies both progress measures during training.
 
@@ -66,14 +66,10 @@ A^{\mathrm{episode}}_{i,t}=R_i-\frac{1}{8}\sum_{j=1}^{8}R_j,
 \qquad 0\le t<T_i.
 $$
 
-**Reward-to-go credit (d0, d2, d4 and speed).** Let $G_{i,t}$ be the return remaining at turn $t$. Finished attempts contribute zero to that turn's mean. The denominator stays eight, and the policy update uses only actions actually taken.
+**Reward-to-go credit (d0, d2, d4 and speed).** Let $G_{i,t}$ be the return remaining at turn $t$. When $t\ge T_i$, the sum is empty and the finished attempt contributes zero to that turn's mean. The denominator stays eight, and the policy update uses only actions actually taken.
 
 $$
-G_{i,t}=
-\begin{cases}
-\displaystyle\sum_{u=t}^{T_i-1}r_{i,u}, & t<T_i,\\
-0, & t\ge T_i.
-\end{cases}
+G_{i,t}=\sum_{u=t}^{T_i-1}r_{i,u}.
 $$
 
 The advantage compares the eight remaining returns at the same turn.
