@@ -124,6 +124,10 @@ class GRPOConfig:
     conf_coef: float = 1.0                # kappa
     # Advantages within a game: "std" = (R - mean) / (sd + delta) (eq. 7), "mean" = R - mean.
     adv_norm: str = "std"
+    # Dynamic sampling (T0012, DAPO): sample up to ds_max_waves waves of games_per_batch games and keep the groups
+    # whose action advantages are not all 0 until games_per_batch are kept (train.sample_dynamic). logit mode only.
+    dynamic_sampling: bool = False
+    ds_max_waves: int = 3
 
     def __post_init__(self):
         if not 0.0 <= self.lam < 1.0:
@@ -150,6 +154,8 @@ class GRPOConfig:
             raise ValueError(f"adv_norm must be one of {ADV_NORMS}, got {self.adv_norm!r}")
         if self.conf_coef < 0:
             raise ValueError("conf_coef must be non-negative")
+        if self.ds_max_waves < 1:
+            raise ValueError("ds_max_waves must be at least 1")
         if self.group_size < 2:
             raise ValueError("group_size must be at least 2 for group-relative advantages")
 

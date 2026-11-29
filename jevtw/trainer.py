@@ -81,16 +81,49 @@ class Trainer:
         self.optimizer = optimizer
         self._base_lrs = [group["lr"] for group in self.optimizer.param_groups]
         self.batches_done = 0             # completed calls of step(); drives the warmup
+        # Re-warmup after a resume without optimizer state (T0012, train.py --rewarm N): batch rewarm_from + k
+        # (k = 0, 1, ...) gets the extra factor min(1, (k + 1) / rewarm_batches). 0 = off.
+        self.rewarm_batches, self.rewarm_from = 0, 0
 
-    def _set_learning_rate(self) -> float:
+    def _lr_factor(self) -> float:
         """Learning-rate factor of the batch being processed (batch b = batches_done + 1)."""
         warmup = self.cfg.warmup_batches
         factor = min(1.0, (self.batches_done + 1) / warmup) if warmup > 0 else 1.0
-        if warmup > 0:                    # without warmup the optimizer is left untouched
+        if self.rewarm_batches > 0:
+            factor *= min(1.0, (self.batches_done + 1 - self.rewarm_from + 1) / self.rewarm_batches)
+        return factor
+
+    def _set_learning_rate(self) -> float:
+        factor = self._lr_factor()
+        if self.cfg.warmup_batches > 0 or self.rewarm_batches > 0:   # otherwise the optimizer is left untouched
             for group, base in zip(self.optimizer.param_groups, self._base_lrs):
                 if not group.get("platt"):
                     group["lr"] = base * factor
         return factor
+
+    def state_dict(self) -> dict:
+        """What a resumed run needs beyond the weights (T0012): the optimizer state (both parameter groups, so with
+        Platt scaling also a and b's moments), batches_done and the exact Platt parameters."""
+        out = {"optimizer": self.optimizer.state_dict(), "batches_done": self.batches_done}
+        if self.policy.cfg.platt:
+            out["platt"] = [p.detach().clone() for p in self.policy.platt_parameters()]
+            out["platt_initialized"] = self.policy.platt_initialized
+        return out
+
+    def load_state_dict(self, state: dict) -> None:
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.batches_done = int(state["batches_done"])
+        if "platt" in state and self.policy.cfg.platt:
+            with torch.no_grad():
+                for p, v in zip(self.policy.platt_parameters(), state["platt"]):
+                    p.copy_(v.to(p.device))
+            self.policy.platt_initialized = bool(state["platt_initialized"])
+
+    def skip(self) -> dict:
+        """A batch without update (dynamic sampling kept no group): the counters advance as after step()."""
+        factor = self._lr_factor()
+        self.batches_done += 1
+        return {"lr": self.cfg.learning_rate * factor, "passes": []}
 
     def _conf_advantage(self, ep: Episode, d) -> float:
         return d.conf_adv if self.cfg.conf_advantage == "decoupled" else ep.advantage

@@ -159,9 +159,11 @@ def verbal_metrics(episodes: Sequence[Episode]) -> dict:
 def forecast_records(episodes: Sequence[Episode]) -> list[dict]:
     """One record per episode: game, env_seed, sample_seed, z, length and, per step, the command, the forecast
     logit s and probability p of the chosen option and the logits s_options of all options; with verbal confidence
-    also c (sampled), c_hat and pi_c (the M probabilities)."""
+    also c (sampled), c_hat and pi_c (the M probabilities). Since T0012 also whether the game ended (finished) and
+    the room of every step (rooms, `failures.room_of`; one more entry than steps)."""
     return [{"game": ep.game, "env_seed": ep.env_seed, "sample_seed": ep.sample_seed, "z": ep.z, "length": ep.length,
-             "steps": [_step_record(t, d) for t, d in enumerate(ep.decisions)]}
+             "steps": [_step_record(t, d) for t, d in enumerate(ep.decisions)],
+             "finished": ep.finished, "rooms": ep.rooms}
             for ep in episodes]
 
 
