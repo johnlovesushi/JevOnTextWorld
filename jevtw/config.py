@@ -62,6 +62,10 @@ class PolicyConfig:
     confidence_mode: str = "logit"
     confidence_bins: int = 11
     verbal_prompt: str = "\nConfidence (0-100) that you will complete the objective:"
+    # Recompute the decoder layers' activations in the backward pass instead of storing them (memory only; the
+    # values and gradients are unchanged). Applies to the forwards that build a graph (GRPO update, SFT); the
+    # rollout and evaluation forwards run without gradients and are not affected. The model stays in eval mode.
+    gradient_checkpointing: bool = False
     # Ignored since T0001 (all options are scored in one suffix batch on a shared prefix); kept so that old
     # configuration files still load.
     option_batch_size: int = 16

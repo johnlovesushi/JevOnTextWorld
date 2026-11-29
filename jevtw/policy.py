@@ -16,6 +16,8 @@ and the single categorical action. Prompts, observations and the forced "Answer:
 and reused verbatim, so scoring never re-tokenises generated text."""
 from __future__ import annotations
 
+import contextlib
+import functools
 import inspect
 import json
 import math
@@ -25,6 +27,7 @@ from typing import Sequence
 
 import torch
 import torch.nn.functional as F
+import torch.utils.checkpoint
 
 from .config import PolicyConfig
 from .envs import Observation
@@ -134,6 +137,12 @@ def chat_forecast_suffix(question: str) -> str:
     return f"\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
 
+def _checkpoint_layers(model) -> list:
+    """The decoder layers HF can checkpoint (transformers' GradientCheckpointingLayer)."""
+    from transformers.modeling_layers import GradientCheckpointingLayer
+    return [m for m in model.modules() if isinstance(m, GradientCheckpointingLayer)]
+
+
 class LMPolicy:
     def __init__(self, model, tokenizer, cfg: PolicyConfig):
         self.model, self.tokenizer, self.cfg = model, tokenizer, cfg
@@ -174,6 +183,8 @@ class LMPolicy:
                 raise ValueError("verbal_prompt must not be empty")
             if len({tuple(b) for b in self.bin_ids}) != m:
                 raise ValueError("the confidence answers do not encode to distinct token sequences")
+        if cfg.gradient_checkpointing and not _checkpoint_layers(model):
+            raise ValueError("gradient_checkpointing: the model has no checkpointable decoder layers")
         # Recent transformers renamed past_key_values to cache (argument and output field).
         params = inspect.signature(model.base_model.forward).parameters
         self._cache_kw = "cache" if "cache" in params else "past_key_values"
@@ -434,6 +445,30 @@ class LMPolicy:
 
     # ---------------------------------------------------------------- scoring (differentiable)
 
+    @contextlib.contextmanager
+    def _checkpointing(self, model):
+        """With cfg.gradient_checkpointing and gradients enabled, run model's decoder layers under non-reentrant
+        activation checkpointing for the duration of one forward. HF only checkpoints a layer whose own
+        `training` flag is set, so that flag (and only it: attention and MLP submodules stay in eval mode, dropout
+        stays off) is switched on here and restored afterwards; cached forwards never see it."""
+        if not (self.cfg.gradient_checkpointing and torch.is_grad_enabled()):
+            yield
+            return
+        layers = _checkpoint_layers(model)
+        saved = [(m.training, m.gradient_checkpointing, m.__dict__.get("_gradient_checkpointing_func")) for m in layers]
+        for m in layers:
+            m.training, m.gradient_checkpointing = True, True
+            m._gradient_checkpointing_func = functools.partial(torch.utils.checkpoint.checkpoint, use_reentrant=False)
+        try:
+            yield
+        finally:
+            for m, (tr, gc, fn) in zip(layers, saved):
+                m.training, m.gradient_checkpointing = tr, gc
+                if fn is None:
+                    m.__dict__.pop("_gradient_checkpointing_func", None)
+                else:
+                    m._gradient_checkpointing_func = fn
+
     def decision_forward(self, model, d: Decision, forecast: bool = False
                          ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """Everything one decision needs from `model`, from a single forward in which the shared prefix appears once.
@@ -485,8 +520,9 @@ class LMPolicy:
         allowed &= (segment[None, :] == 0) | (segment[None, :] == segment[:, None])
         dtype = next(model.parameters()).dtype
         mask = torch.zeros(total, total, dtype=dtype, device=self.device).masked_fill(~allowed, torch.finfo(dtype).min)
-        hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
-                                  use_cache=False).last_hidden_state[0]
+        with self._checkpointing(model):
+            hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
+                                      use_cache=False).last_hidden_state[0]
 
         # One output-layer call for the reasoning tokens and the option tokens (W.float() is built once).
         # l_j = sum_{i=1..m_j} log softmax(lm_head(h_{j,i-1}))[y^j_i]; h_{j,0} is the state at x[n-1].
@@ -571,8 +607,9 @@ class LMPolicy:
         allowed &= anc[segment[:, None], segment[None, :]]
         dtype = next(model.parameters()).dtype
         mask = torch.zeros(total, total, dtype=dtype, device=dev).masked_fill(~allowed, torch.finfo(dtype).min)
-        hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
-                                  use_cache=False).last_hidden_state[0]
+        with self._checkpointing(model):
+            hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
+                                      use_cache=False).last_hidden_state[0]
 
         positions = list(range(n_prompt - 1, n_prompt + len(c) - 1))
         targets = list(c)
