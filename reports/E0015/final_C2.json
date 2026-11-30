@@ -1,0 +1,282 @@
+{
+ "g0": {
+  "episodes": 120,
+  "wins": 112,
+  "win_rate": 0.9333333333333333,
+  "wilson95": [
+   0.8739486959646967,
+   0.9658346931390938
+  ],
+  "mean_length": 15.558333333333334,
+  "games": 40,
+  "action_types": {
+   "take": 575,
+   "cook": 297,
+   "drop": 276,
+   "examine": 120,
+   "prepare": 112,
+   "eat": 112,
+   "slice": 101,
+   "open": 99,
+   "chop": 88,
+   "dice": 87
+  },
+  "forecast_auc": 0.6416590014819357,
+  "forecast_auc_t0": 0.7075892857142857,
+  "forecast_brier": 0.04713378498502359,
+  "forecast_brier_const": 0.04491278481815213,
+  "forecast_offset": 0.0471296515704861,
+  "forecast_logloss": 0.22663873800231982,
+  "forecast_ece": 0.0471296515704861,
+  "forecast_auc_within": 0.7138157894736842,
+  "forecast_auc_t_only": 0.6139844907762277,
+  "forecast_auc_t_plus": 0.6139844907762277,
+  "forecast_auc_step_gain": 0.0,
+  "forecast_saturation": 1.0,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 104.4,
+  "gpu_peak_gb": 4.56
+ },
+ "g1": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 9.15,
+  "games": 40,
+  "action_types": {
+   "take": 337,
+   "cook": 228,
+   "drop": 133,
+   "examine": 121,
+   "prepare": 97,
+   "open": 50,
+   "slice": 49,
+   "chop": 32,
+   "dice": 30,
+   "close": 8,
+   "eat": 7,
+   "put": 6
+  },
+  "forecast_brier": 0.9999914815227815,
+  "forecast_brier_const": 0.0,
+  "forecast_offset": 0.9999957407107118,
+  "forecast_logloss": 4.605170185988091,
+  "forecast_ece": 0.9999957407107118,
+  "forecast_saturation": 1.0,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 49.06,
+  "gpu_peak_gb": 4.51
+ },
+ "g2": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 9.158333333333333,
+  "games": 40,
+  "action_types": {
+   "take": 342,
+   "cook": 222,
+   "drop": 144,
+   "examine": 121,
+   "prepare": 87,
+   "open": 50,
+   "slice": 48,
+   "dice": 35,
+   "chop": 27,
+   "close": 11,
+   "put": 6,
+   "eat": 6
+  },
+  "forecast_brier": 6.650001289792633e-05,
+  "forecast_brier_const": 0.0,
+  "forecast_offset": 0.004379506137988868,
+  "forecast_logloss": 0.011033915257345891,
+  "forecast_ece": 0.004379506137988868,
+  "forecast_saturation": 0.7661510464058234,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 50.54,
+  "gpu_peak_gb": 4.52
+ },
+ "g3": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 9.166666666666666,
+  "games": 40,
+  "action_types": {
+   "take": 339,
+   "cook": 231,
+   "drop": 135,
+   "examine": 120,
+   "prepare": 98,
+   "open": 49,
+   "slice": 45,
+   "dice": 33,
+   "chop": 32,
+   "close": 8,
+   "put": 6,
+   "eat": 4
+  },
+  "forecast_brier": 8.98003628931357e-05,
+  "forecast_brier_const": 0.0,
+  "forecast_offset": 0.005023952326578596,
+  "forecast_logloss": 0.011390895866270893,
+  "forecast_ece": 0.005023952326578596,
+  "forecast_saturation": 0.7263636363636363,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 50.11,
+  "gpu_peak_gb": 4.51
+ },
+ "g4": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 9.408333333333333,
+  "games": 40,
+  "action_types": {
+   "take": 343,
+   "cook": 236,
+   "drop": 143,
+   "examine": 122,
+   "prepare": 101,
+   "slice": 54,
+   "open": 48,
+   "dice": 30,
+   "chop": 29,
+   "close": 10,
+   "eat": 7,
+   "put": 6
+  },
+  "forecast_brier": 2.3019633117741472e-07,
+  "forecast_brier_const": 0.0,
+  "forecast_offset": 0.0002809086361552492,
+  "forecast_logloss": 0.01005033585350145,
+  "forecast_ece": 0.0002809086361552492,
+  "forecast_saturation": 0.9991142604074402,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 49.71,
+  "gpu_peak_gb": 4.49
+ },
+ "g5": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 8.966666666666667,
+  "games": 40,
+  "action_types": {
+   "take": 341,
+   "cook": 230,
+   "drop": 128,
+   "examine": 122,
+   "prepare": 76,
+   "open": 49,
+   "slice": 48,
+   "chop": 31,
+   "dice": 26,
+   "put": 10,
+   "eat": 8,
+   "close": 7
+  },
+  "conf_brier": 0.07029551318707689,
+  "conf_brier_sampled": 0.19101375464684014,
+  "conf_brier_const": 0.0,
+  "mean_conf_hat": 0.24877708287765335,
+  "mean_conf": 0.2779925650557621,
+  "conf_entropy": 1.4281806028522233,
+  "conf_saturation_sampled": 0.5288104089219331,
+  "conf_offset": 0.24877708287765335,
+  "conf_logloss": 0.2941047974864249,
+  "conf_ece": 0.24877708287765338,
+  "conf_saturation": 0.0,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 307.47,
+  "gpu_peak_gb": 7.04
+ },
+ "g6": {
+  "episodes": 120,
+  "wins": 0,
+  "win_rate": 0.0,
+  "wilson95": [
+   0.0,
+   0.031019166418703486
+  ],
+  "mean_length": 8.975,
+  "games": 40,
+  "action_types": {
+   "take": 335,
+   "cook": 223,
+   "drop": 131,
+   "examine": 124,
+   "prepare": 84,
+   "open": 51,
+   "slice": 49,
+   "chop": 32,
+   "dice": 25,
+   "close": 9,
+   "put": 9,
+   "eat": 5
+  },
+  "conf_brier": 0.5065698729982242,
+  "conf_brier_sampled": 0.5791760445682451,
+  "conf_brier_const": 0.0,
+  "mean_conf_hat": 0.7102626650221103,
+  "mean_conf": 0.7417270194986073,
+  "conf_entropy": 1.5731651397091124,
+  "conf_saturation_sampled": 0.07428040854224698,
+  "conf_offset": 0.7102626650221103,
+  "conf_logloss": 1.2514146657598098,
+  "conf_ece": 0.7102626650221103,
+  "conf_saturation": 0.0,
+  "seeds": [
+   101,
+   102,
+   103
+  ],
+  "eval_s": 301.51,
+  "gpu_peak_gb": 7.04
+ }
+}
