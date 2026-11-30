@@ -1,10 +1,10 @@
 # E0016 · Does rewarding progress help an agent win TextWorld in fewer turns?
 
-**On C3, planner reward-to-go won 92/120 held-out episodes with a turn cost and 89/120 without it. Across the 84 episodes both policies solved, the turn-cost policy used two more commands.** The planner policy without a turn cost tied the sparse control at 89 wins and used 40 fewer commands across their 77 shared wins. The earlier recipe-score policy with whole-episode credit had the most C3 test wins (97/120). On C2, all four dense policies made partial recipe progress and each finished with 0/120 test wins. C4 training was still in progress at the reporting cutoff.
+**On C4, both recipe-score policies scored 0/80 at every validation through batch 180. Their selected batch-10 checkpoints each won 0/120 held-out episodes.** The two C4 planner policies were still training and each scored 0/80 at batch 100. All four C2 policies also had 0/120 test wins. On C3, recipe score with whole-episode credit led at 97/120. Planner reward-to-go won 92/120 with a turn cost and 89/120 without it. The turn-cost policy used two more commands across their 84 shared wins.
 
 ## 1. What actually ran
 
-**November 29, 2026, 14:23 ET.** Of the 16 Slurm jobs in `runs/E0016-four-gpu-r1/jobs.jsonl`, 12 had completed, two were running and two were waiting on dependencies. Each allocation requested four L40S GPUs. Four C3 arms and four C2 arms produced new held-out evaluations. The two C3 recipe-score results come from the earlier one-GPU runs. [Earlier E0016 report](E0016-interim.md)
+**November 30, 2026, 00:24 ET.** Fourteen of the 16 Slurm jobs in `runs/E0016-four-gpu-r1/jobs.jsonl` had completed. The two C4 planner jobs were running. Each allocation requested four L40S GPUs. Ten policies in this run had held-out results (four on C3, four on C2 and two on C4). The earlier one-GPU C3 recipe-score runs bring the total to 12 of the 14 E0016 configurations. [Earlier E0016 report](E0016-interim.md)
 
 | Arm | Slurm job (train / test if separate) | Training reward | Credit assignment | Last validation batch | Outcome |
 |---|---|---|---|---:|---|
@@ -16,10 +16,10 @@
 | C2 d2 | 8213511 | Recipe score | Reward-to-go | 180 | Tested batch 10 |
 | C2 d3 | 8213504 | Planner | Whole episode | 180 | Tested batch 10 |
 | C2 d4 | 8213512 | Planner | Reward-to-go | 180 | Tested batch 10 |
-| C4 d1 | 8213505 | Recipe score | Whole episode | 150 | Running |
-| C4 d2 | 8213513 | Recipe score | Reward-to-go | 100 | Running |
-| C4 d3 | 8213506 | Planner | Whole episode | — | Pending after d1 |
-| C4 d4 | 8213514 | Planner | Reward-to-go | — | Pending after d2 |
+| C4 d1 | 8213505 | Recipe score | Whole episode | 180 | Tested batch 10 |
+| C4 d2 | 8213513 | Recipe score | Reward-to-go | 180 | Tested batch 10 |
+| C4 d3 | 8213506 | Planner | Whole episode | 100 | Running |
+| C4 d4 | 8213514 | Planner | Reward-to-go | 100 | Running |
 
 The earlier C3 d0, d3 and d4 jobs hit the KL guard at batch 143. The four-GPU runs restarted from the common supervised checkpoint and reached batch 180. This time the speed arm hit the guard when reference-policy KL exceeded 0.5 for three consecutive batches. The training code saved and evaluated that stop checkpoint as the protocol requires. [Checkpoint selection](../scripts/E0016_select.py)
 
@@ -94,7 +94,20 @@ In the starting-policy probe, all 320 attempts lost on each of C2 and C4. Sparse
 
 For C2 d4, 458 of the 466 active training groups consisted entirely of losses. Each C2 policy lost all 120 held-out episodes before the 38-command horizon. Cooking was the last command in 89–92 episodes per arm.
 
-On C4, d1 had two cumulative training wins through batch 150 and d2 had four through batch 100. Both scored 0/80 at every recorded C4 validation. Historical g2 had 0/120 on both difficulties. H31 requires a dense arm to reach 6/120 on either one. C2 missed that threshold and the C4 test was pending. [Historical results](E0016-start.md)
+**C4.** The two recipe-score policies tied at 0/80 wins at all 18 scheduled post-start validations, so the earliest-checkpoint rule selected batch 10 for both held-out tests. The planner rows include all completed training batches at the cutoff. Both planner policies scored 0/80 at every validation through batch 100.
+
+| C4 arm | Through batch | Active training groups | Training wins / episodes | Test wins / 120 | Test timeouts / 120 | Mean final score / planner progress on test losses |
+|---|---:|---:|---:|---:|---:|---:|
+| d1 · score, whole episode | 180 | 381/720 | 2/5,760 | 0 | 20 | 0.176 / 0.221 |
+| d2 · score, reward-to-go | 180 | 458/720 | 6/5,760 | 0 | 18 | 0.166 / 0.216 |
+| d3 · planner, whole episode | 109 | 283/436 | 3/3,488 | Pending | — | — |
+| d4 · planner, reward-to-go | 107 | 346/428 | 4/3,424 | Pending | — | — |
+
+Replaying the C4 test commands showed that d1 earned at least one recipe point in 101/120 episodes and d2 in 102/120. Most episodes ended in a loss before the 102-command limit (100 for d1 and 102 for d2). [Episode replay](../scripts/replay_progress.py)
+
+At the same 100-batch training budget, planner shaping supplied credit in more groups than recipe score under both rules. The counts were 262 versus 204 out of 400 for whole-episode credit and 323 versus 261 for reward-to-go. All four policies scored 0/80 on the batch-100 validation.
+
+Historical g2 won 0/120 on both C2 and C4. H31 requires a dense policy to win at least 6/120 on either difficulty. All four C2 policies and both tested C4 policies fell short. The two C4 planner tests are still outstanding. [Historical results](E0016-start.md)
 
 ## 6. Which policies won, and how many turns did they use?
 
@@ -111,7 +124,7 @@ On C4, d1 had two cumulative training wins through batch 150 and d2 had four thr
 
 H32 predicted that reward-to-go would improve the curve mean for both signals. It improved the recipe-score mean and lowered the planner mean. The earliest dense arm in the original matrix to reach g2's 58/80 validation benchmark did so at batch 90. H34 required batch 60 or earlier. [Prespecified criteria](../docs/E0016.md)
 
-**Held-out test.** Each checkpoint played the same 40 test games once at each of sampling seeds 101, 102 and 103. Mean commands per win uses each policy's own wins. The Brier score and absolute calibration offset weight each decision equally. The constant forecast uses the fraction of decisions that came from winning episodes.
+**Held-out test.** Within each difficulty, every tested checkpoint played the same 40 held-out games once at each of sampling seeds 101, 102 and 103. Mean commands per win uses each policy's own wins. The Brier score and absolute calibration offset weight each decision equally. The constant forecast uses the fraction of decisions that came from winning episodes.
 
 | C3 arm | Wins / 120 | Win rate | Timeouts / 120 | Mean commands per win | Brier / constant | Absolute offset |
 |---|---:|---:|---:|---:|---:|---:|
@@ -126,4 +139,4 @@ Matched by game, environment seed and sampling seed, speed gained eight wins and
 
 d1 came closest to H30's target of $92+0.05(120)=98$ C3 test wins, one win short. Both planner arms timed out more often than d1, missing H33's required 10-percentage-point reduction against each comparison arm. All four preregistered dense arms beat their own constant Brier baseline. Of those, d3 and d4 also fell below H35's absolute-offset limit of 0.1. The exploratory speed arm met both calibration criteria. The three sampling seeds repeat the same games, and the experiment used one training seed.
 
-**Reproducibility.** With the local artifacts, run `python scripts/E0016_results.py --runs runs/E0016-four-gpu-r1` for the new tests and `python scripts/E0016_results.py --runs runs` for the earlier C3 score arms. Checkpoint choices come from `metrics.jsonl`, test totals from `final_test/summary.json`, and paired counts and lengths from `final_test/episodes.jsonl`. Run `python -m pytest -q tests/test_e0016.py` to check the return decomposition, turn cost and padded group baseline. [Results script](../scripts/E0016_results.py) · [Equation tests](../tests/test_e0016.py)
+**Reproducibility.** With the local artifacts, run `python scripts/E0016_results.py --runs runs/E0016-four-gpu-r1` for the four-GPU results and `python scripts/E0016_results.py --runs runs` for the earlier C3 score arms. Checkpoint choices come from `metrics.jsonl`, test totals from `final_test/summary.json`, and paired counts and lengths from `final_test/episodes.jsonl`. Run `python -m pytest -q tests/test_e0016.py` to check the return decomposition, turn cost and padded group baseline. [Results script](../scripts/E0016_results.py) · [Equation tests](../tests/test_e0016.py)
