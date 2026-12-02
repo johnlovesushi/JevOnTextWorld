@@ -543,6 +543,62 @@ class LMPolicy:
             s = yes_no[:, 0] - yes_no[:, 1]
         return reasoning_logps, scores, s
 
+    # The folded verbal forward materialises a (total x total) attention matrix per head. With h = 24 and 101
+    # confidence bins the rollout folds ~9 K prefix + ~12 K tree tokens and needed 15 GiB at once (E0017 g5-h24,
+    # job 8311591, OOM in the batch-0 evaluation). Above VERBAL_FOLD_TOKENS (rollout only) the tree is scored in
+    # chunks of about VERBAL_CHUNK_TOKENS tokens against a KV cache of the prefix.
+    VERBAL_FOLD_TOKENS = 8192
+    VERBAL_CHUNK_TOKENS = 2048
+
+    @torch.no_grad()
+    def _verbal_hidden_chunked(self, model, prefix: list[int], segs: list[tuple[list[int], int]], starts: list[int],
+                               pos0: list[int], anc: torch.Tensor) -> torch.Tensor:
+        """The last hidden states of `verbal_forward`'s folded sequence (shape (total, hidden), same layout), without
+        building the folded sequence. The prefix runs once (causal) into a KV cache; the segment tree is cut into
+        units (an option's r_j with all its descendants: f_j, u_j and the answers), and units are packed into
+        chunks of about VERBAL_CHUNK_TOKENS tokens. A chunk runs on top of the cache with a (q, |prefix| + q) mask:
+        every token sees the whole prefix, and inside the chunk exactly the tokens it sees in the fold (earlier in
+        the fold and in an ancestor-or-self segment; units never see each other). Positions are those of the fold.
+        After each chunk the cache is cropped back to the prefix. So every token has the context and position it
+        has in the fold, and attention memory is O(q * (|prefix| + q)) instead of O(total^2)."""
+        dev, p = self.device, len(prefix)
+        h_prefix, cache = self._backbone(model, self._tensor(prefix))
+        total = starts[-1] + len(segs[-1][0])
+        hidden = h_prefix.new_empty(total, h_prefix.shape[-1])
+        hidden[:p] = h_prefix[0]
+        root: list[int] = []                          # the option segment every segment descends from
+        for s_id, (_, parent) in enumerate(segs):
+            root.append(s_id if parent < 0 else root[parent])
+        units: dict[int, list[int]] = {}
+        for s_id, r in enumerate(root):
+            units.setdefault(r, []).append(s_id)
+        chunks, current, size = [], [], 0
+        for r in sorted(units):
+            t = sum(len(segs[s][0]) for s in units[r])
+            if current and size + t > self.VERBAL_CHUNK_TOKENS:
+                chunks.append(current)
+                current, size = [], 0
+            current += units[r]
+            size += t
+        chunks.append(current)
+        dtype = next(model.parameters()).dtype
+        for chunk in chunks:
+            chunk = sorted(chunk)                     # fold order, so "earlier in the fold" = lower triangle
+            ids = [t for s in chunk for t in segs[s][0]]
+            q = len(ids)
+            position_ids = torch.cat([torch.arange(pos0[s], pos0[s] + len(segs[s][0]), device=dev) for s in chunk])
+            segment = torch.cat([torch.full((len(segs[s][0]),), s + 1, device=dev) for s in chunk])
+            local = torch.ones(q, q, dtype=torch.bool, device=dev).tril() & anc[segment[:, None], segment[None, :]]
+            allowed = torch.cat([torch.ones(q, p, dtype=torch.bool, device=dev), local], dim=1)
+            mask = torch.zeros(q, p + q, dtype=dtype, device=dev).masked_fill(~allowed, torch.finfo(dtype).min)
+            out, cache = self._backbone(model, self._tensor(ids), cache, attention_mask=mask[None, None],
+                                        position_ids=position_ids[None])
+            cache.crop(-q)
+            assert cache.get_seq_length() == p, (cache.get_seq_length(), p)
+            index = torch.cat([torch.arange(starts[s], starts[s] + len(segs[s][0]), device=dev) for s in chunk])
+            hidden[index] = out[0]
+        return hidden
+
     def verbal_forward(self, model, d: Decision, forecast: bool, branches: Sequence[int]
                        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
         """`decision_forward` plus the verbal confidence (T0008), again from one forward over a folded tree.
@@ -557,7 +613,11 @@ class LMPolicy:
           y_{j,m} = y^m[:-1]                    every answer m (parent u_j); its first token is predicted at the
                                                 last token of u_j, token k at token k - 1 of y_{j,m}
         so every token has exactly the context and position of the separate sequence x + y^j (+ u + y^m).
-        Option scores and s equal those of `decision_forward` (up to floating point: the layout differs)."""
+        Option scores and s equal those of `decision_forward` (up to floating point: the layout differs).
+
+        Without gradients (the rollout, which scores all K branches) and with more than VERBAL_FOLD_TOKENS folded
+        tokens, the hidden states come from `_verbal_hidden_chunked` instead of one folded forward: same contexts and
+        positions, so the same numbers up to floating point, but bounded attention memory (E0017 g5-h24)."""
         x, c, options = d.action_context_ids, d.reasoning_ids, d.option_ids
         n, n_prompt, k = len(x), len(d.prompt_ids), len(options)
         assert n >= 2 and n_prompt >= 1 and n_prompt + len(c) <= n, (n_prompt, len(c), n)
@@ -601,15 +661,19 @@ class LMPolicy:
             row[s_id + 1] = True
             anc[s_id + 1] = row
         anc = anc.to(dev)
-        segment = torch.cat([torch.zeros(n - 1, dtype=torch.long, device=dev)]
-                            + [torch.full((len(tokens),), s_id + 1, device=dev) for s_id, (tokens, _) in enumerate(segs)])
-        allowed = torch.ones(total, total, dtype=torch.bool, device=dev).tril()
-        allowed &= anc[segment[:, None], segment[None, :]]
-        dtype = next(model.parameters()).dtype
-        mask = torch.zeros(total, total, dtype=dtype, device=dev).masked_fill(~allowed, torch.finfo(dtype).min)
-        with self._checkpointing(model):
-            hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
-                                      use_cache=False).last_hidden_state[0]
+        if torch.is_grad_enabled() or total <= self.VERBAL_FOLD_TOKENS:
+            segment = torch.cat([torch.zeros(n - 1, dtype=torch.long, device=dev)]
+                                + [torch.full((len(tokens),), s_id + 1, device=dev)
+                                   for s_id, (tokens, _) in enumerate(segs)])
+            allowed = torch.ones(total, total, dtype=torch.bool, device=dev).tril()
+            allowed &= anc[segment[:, None], segment[None, :]]
+            dtype = next(model.parameters()).dtype
+            mask = torch.zeros(total, total, dtype=dtype, device=dev).masked_fill(~allowed, torch.finfo(dtype).min)
+            with self._checkpointing(model):
+                hidden = model.base_model(input_ids=ids, attention_mask=mask[None, None], position_ids=position_ids,
+                                          use_cache=False).last_hidden_state[0]
+        else:
+            hidden = self._verbal_hidden_chunked(model, x[:n - 1], segs, starts, pos0, anc)
 
         positions = list(range(n_prompt - 1, n_prompt + len(c) - 1))
         targets = list(c)

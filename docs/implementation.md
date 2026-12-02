@@ -313,6 +313,15 @@ $\frac{\hat p+\frac{z^2}{2n}\pm z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^
   段树里所有要打分的 token 位置（选项 + $K\times M$ 个答案）经 `LMPolicy._target_logprobs` 分块（每块
   `LOGPROB_CHUNK = 1024` 行）过全词表输出层；每行的 log-softmax 只依赖本行，所以数值不变，只是峰值显存不再随
   $K\times M$ 增长（$M=101$ 时不分块要一次分配 8–10 GB，E0012d/e 因此 OOM）。
+  **段树分块（E0017）。** 折叠序列的注意力矩阵是 total × total 的。h = 24、$M=101$ 时，采样阶段的折叠序列约有
+  9 K 前缀 token 加 12 K 段树 token，一次要 15 GiB，E0017g5-h24（作业 8311591）在 batch-0 验证时 OOM。现在的做法是：
+  - **适用条件**：不求梯度（采样时对全部 $K$ 个分支打分），且折叠后超过 `LMPolicy.VERBAL_FOLD_TOKENS`（8192）个 token。
+  - **前缀**：只算一次，存成 KV cache（`LMPolicy._verbal_hidden_chunked`）。
+  - **段树**：按选项切成单元（$r_j$ 及其全部后代 $f_j$、$u_j$、答案段），每块约 `VERBAL_CHUNK_TOKENS`（2048）个
+    token，放在 cache 后面算。mask 是 (q, |前缀| + q)：每个 token 看见整个前缀，块内只看见它在折叠序列里能看见的
+    token；位置编号与折叠时相同。每块算完把 cache 截回前缀长度。
+  - **结果**：每个 token 的上下文和位置都与折叠时相同，数值只差浮点误差；注意力显存从 O(total²) 降到 O(q·(|前缀|+q))。
+  - **训练不变**：训练要求梯度，而且只有一个分支，仍用一次折叠前向。
 - **评分。** $S(c,z)=1-(c-z)^2$（`rewards.score`）。
 - **共享优势（B 组，`conf_advantage="shared"`）。** 奖励 $R_i=z_i+\lambda b_i$，其中 $b_i$ 用 $c_t$ 代替 $p_t$
   （即 (6) 式里的预测换成采样出的文字置信度），优势 $\widehat A_i$ 同时作用于动作项和置信度项
